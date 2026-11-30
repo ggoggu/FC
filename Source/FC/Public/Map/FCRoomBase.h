@@ -262,9 +262,9 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_IsVisited, BlueprintReadOnly, Category = "FC|Room|Exploration")
 	bool bIsVisited = false;
 
-	/** Distance from room center to door/wall sockets (half-width of room). Defaults to 3000 cm (half of 6000 grid / matches RoomBoundsTrigger). */
+	/** Distance from room center to door/wall sockets (half-width of room). Defaults to 1200 cm (half of 2400x2400 cm Isaac-proportioned TPS room). */
 	UPROPERTY(ReplicatedUsing = OnRep_DoorOffset, EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetDoorOffset, Category = "FC|Room|Doors", meta = (ClampMin = "100.0"))
-	float DoorOffset = 3000.0f;
+	float DoorOffset = 1200.0f;
 
 	/** If true, automatically synchronizes DoorOffset to RoomBoundsTrigger's extent */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Room|Doors")
@@ -276,15 +276,15 @@ protected:
 
 	/** Outer wall thickness in cm extending outward from DoorOffset (half of the inter-room gap so adjacent rooms never overlap). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Room|Walls", BlueprintSetter = SetWallThickness, meta = (ClampMin = "10.0"))
-	float WallThickness = 150.0f;
+	float WallThickness = 100.0f;
 
 	/** Total wall height from Z=0 in cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Room|Walls", meta = (ClampMin = "100.0"))
-	float WallHeight = 2300.0f;
+	float WallHeight = 900.0f;
 
 	/** Clear doorway opening height above FloorThickness in cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Room|Walls", meta = (ClampMin = "100.0"))
-	float DoorOpeningHeight = 500.0f;
+	float DoorOpeningHeight = 360.0f;
 
 	/** Height of the room floor top surface in cm (Z in [0, FloorThickness]). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Room|Walls", meta = (ClampMin = "0.0"))
@@ -292,7 +292,7 @@ protected:
 
 	/** Distance in cm that RoomBoundsTrigger is inset from DoorOffset at runtime so players step fully inside before combat locks doors. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Room|Doors", meta = (ClampMin = "0.0"))
-	float TriggerBoundaryInset = 150.0f;
+	float TriggerBoundaryInset = 140.0f;
 
 	/** Server-authoritative assigned door classes [0: North, 1: South, 2: East, 3: West]. Transient, not replicated. */
 	UPROPERTY(Transient)

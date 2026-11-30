@@ -94,13 +94,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Door|Config", ReplicatedUsing = OnRep_DoorWidth, BlueprintSetter = SetDoorWidth, meta = (ClampMin = "50.0"))
 	float DoorWidth = 300.0f;
 
-	/** Longitudinal passage depth bridging adjacent room boundaries (local X axis) in cm. Defaults to 300 cm. */
+	/** Longitudinal passage depth bridging adjacent room boundaries (local X axis) in cm. Defaults to 200 cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Door|Config", ReplicatedUsing = OnRep_DoorWidth, BlueprintSetter = SetPassageDepth, meta = (ClampMin = "50.0"))
-	float PassageDepth = 300.0f;
+	float PassageDepth = 200.0f;
 
 	/** Vertical clearance height of the doorway opening above FloorThickness in cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Door|Config", meta = (ClampMin = "100.0"))
-	float DoorHeight = 500.0f;
+	float DoorHeight = 360.0f;
 
 	/** Height of the passage bridge floor slab in cm (Z in [0, FloorThickness]), flush with adjacent room floors. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Door|Config", meta = (ClampMin = "10.0"))

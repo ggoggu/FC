@@ -166,11 +166,11 @@ protected:
 	int32 MaxSecretRooms = 1;
 
 	UPROPERTY(EditDefaultsOnly, Category = "FC|Dungeon|Config", meta = (ClampMin = "500.0"))
-	float CellSize = 6300.0f;
+	float CellSize = 2600.0f;
 
-	/** Longitudinal passage gap allocated between adjacent room boundaries in cm (sockets are separated by this gap; each room's outer wall thickness is half of this gap). Defaults to 300 cm. */
+	/** Longitudinal passage gap allocated between adjacent room boundaries in cm (sockets are separated by this gap; each room's outer wall thickness is half of this gap). Defaults to 200 cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Dungeon|Config", meta = (ClampMin = "0.0"))
-	float DoorWidth = 300.0f;
+	float DoorWidth = 200.0f;
 
 	/** If true, automatically synchronizes spawned rooms' DoorOffset to (CellSize - DoorWidth) * 0.5f for seamless room-to-room door alignment. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Dungeon|Config")

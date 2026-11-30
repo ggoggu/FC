@@ -134,7 +134,7 @@ protected:
 
 	/** Maximum allowed distance in cm from spawner before a mob is considered out of bounds */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Spawner|Camp|Territory", meta = (ClampMin = "500.0"))
-	float CampTerritoryRadius = 2500.0f;
+	float CampTerritoryRadius = 1000.0f;
 
 	/** Interval in seconds between territory leash checks */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Spawner|Camp|Territory", meta = (ClampMin = "0.5"))

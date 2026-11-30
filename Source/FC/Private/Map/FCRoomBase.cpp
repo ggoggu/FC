@@ -27,9 +27,9 @@ AFCRoomBase::AFCRoomBase()
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
 
-	DoorOffset = 3000.0f;
+	DoorOffset = 1200.0f;
 
-	// Sockets based on DoorOffset (defaults to 3000 cm half-extent for 6000x6000 cm grid)
+	// Sockets based on DoorOffset (defaults to 1200 cm half-extent for 2400x2400 cm room)
 	NorthDoorSocket = CreateDefaultSubobject<USceneComponent>(TEXT("NorthDoorSocket"));
 	NorthDoorSocket->SetupAttachment(SceneRoot);
 	NorthDoorSocket->SetRelativeLocation(FVector(0.0f, DoorOffset, 0.0f));
@@ -56,7 +56,7 @@ AFCRoomBase::AFCRoomBase()
 
 	RoomBoundsTrigger = CreateDefaultSubobject<UBoxComponent>(TEXT("RoomBoundsTrigger"));
 	RoomBoundsTrigger->SetupAttachment(SceneRoot);
-	RoomBoundsTrigger->SetBoxExtent(FVector(3000.0f, 3000.0f, 300.0f));
+	RoomBoundsTrigger->SetBoxExtent(FVector(1200.0f, 1200.0f, 300.0f));
 	RoomBoundsTrigger->SetRelativeLocation(FVector(0.0f, 0.0f, 300.0f));
 	RoomBoundsTrigger->SetCollisionProfileName(TEXT("Trigger"));
 }
@@ -648,9 +648,10 @@ void AFCRoomBase::SpawnMonsterWave_Implementation()
 			continue;
 		}
 
-		// Random offset within 600 radius
-		const float RandX = FMath::RandRange(-600.0f, 600.0f);
-		const float RandY = FMath::RandRange(-600.0f, 600.0f);
+		// Random offset proportional to room half-width so mobs never spawn in doorway buffers
+		const float SpawnRadius = FMath::Max(200.0f, DoorOffset * 0.4f);
+		const float RandX = FMath::RandRange(-SpawnRadius, SpawnRadius);
+		const float RandY = FMath::RandRange(-SpawnRadius, SpawnRadius);
 		const FVector SpawnLoc = RoomCenter + FVector(RandX, RandY, 50.0f);
 
 		FActorSpawnParameters SpawnParams;

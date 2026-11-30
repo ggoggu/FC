@@ -29,8 +29,23 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
+
 	// IFCBombDamageable Interface Implementation (Server authoritative)
 	virtual bool ReceiveBombDamage_Implementation(float DamageAmount, const FVector& HitLocation, AActor* DamageCauser) override;
+
+	/** Applies authoritative combat damage when bDestructibleByCombatDamage is enabled. Returns true if damage was applied. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Wall")
+	bool ApplyCombatDamage(float DamageAmount, AActor* DamageCauser = nullptr);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Wall")
+	bool IsDestructibleByCombatDamage() const { return bDestructibleByCombatDamage; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Wall")
+	float GetMaxHealth() const { return MaxHealth; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Wall")
+	float GetCurrentHealth() const { return CurrentHealth; }
 
 	UFUNCTION(BlueprintCallable, Category = "FC|Wall")
 	void SetLinkedSecretRoomCoord(const FIntPoint& InCoord) { LinkedSecretRoomCoord = InCoord; }
@@ -66,11 +81,20 @@ protected:
 	UFUNCTION(BlueprintNativeEvent, Category = "FC|Wall|Cosmetic")
 	void OnPlayDestructionCosmetics();
 
+	// Cosmetic Blueprint override when cover takes non-lethal combat damage
+	UFUNCTION(BlueprintNativeEvent, Category = "FC|Wall|Cosmetic")
+	void OnPlayDamagedCosmetics(float RemainingHealthRatio);
+
 	UFUNCTION()
 	virtual void OnRep_IsDestroyed();
 
 	UFUNCTION()
 	virtual void OnRep_WallDimensions();
+
+	UFUNCTION()
+	virtual void OnRep_CurrentHealth();
+
+	void ExecuteWallDestruction();
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
@@ -99,6 +123,21 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "FC|Wall|VFX")
 	TObjectPtr<UNiagaraSystem> DestructionVFX;
+
+	/** If true, regular combat attacks/projectiles can chip away MaxHealth to destroy this cover (false = bomb-only secret wall). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Wall|Combat")
+	bool bDestructibleByCombatDamage = false;
+
+	/** Hit points when bDestructibleByCombatDamage is true. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Wall|Combat", meta = (ClampMin = "1.0", EditCondition = "bDestructibleByCombatDamage"))
+	float MaxHealth = 30.0f;
+
+	/** Bomb damage at or above this threshold immediately shatters combat-destructible cover. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Wall|Combat", meta = (ClampMin = "1.0", EditCondition = "bDestructibleByCombatDamage"))
+	float BombInstantDestroyThreshold = 50.0f;
+
+	UPROPERTY(ReplicatedUsing = OnRep_CurrentHealth, BlueprintReadOnly, Category = "FC|Wall|Combat")
+	float CurrentHealth = 30.0f;
 
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_IsDestroyed, BlueprintReadOnly, Category = "FC|Wall", meta = (AllowPrivateAccess = "true"))

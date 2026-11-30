@@ -74,6 +74,11 @@ void AFCDestructibleWall::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (HasAuthority())
+	{
+		CurrentHealth = FMath::Max(1.0f, MaxHealth);
+	}
+
 	ApplyWallDimensions();
 
 	if (bIsDestroyed)
@@ -87,6 +92,7 @@ void AFCDestructibleWall::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME_CONDITION(AFCDestructibleWall, bIsDestroyed, COND_None);
+	DOREPLIFETIME_CONDITION(AFCDestructibleWall, CurrentHealth, COND_None);
 	DOREPLIFETIME_CONDITION(AFCDestructibleWall, WallDimensions, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFCDestructibleWall, FloorThickness, COND_InitialOnly);
 }
@@ -138,6 +144,44 @@ void AFCDestructibleWall::OnRep_WallDimensions()
 	ApplyWallDimensions();
 }
 
+float AFCDestructibleWall::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	if (!HasAuthority() || bIsDestroyed || !bDestructibleByCombatDamage)
+	{
+		return 0.0f;
+	}
+
+	const float DamageToApply = ActualDamage > 0.0f ? ActualDamage : DamageAmount;
+	return ApplyCombatDamage(DamageToApply, DamageCauser) ? DamageToApply : 0.0f;
+}
+
+bool AFCDestructibleWall::ApplyCombatDamage(float DamageAmount, AActor* DamageCauser)
+{
+	if (!HasAuthority() || bIsDestroyed || !bDestructibleByCombatDamage || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.0f)
+	{
+		return false;
+	}
+
+	const float SafeMaxHealth = FMath::Max(1.0f, MaxHealth);
+	if (CurrentHealth <= 0.0f)
+	{
+		CurrentHealth = SafeMaxHealth;
+	}
+
+	CurrentHealth = FMath::Clamp(CurrentHealth - DamageAmount, 0.0f, SafeMaxHealth);
+	if (CurrentHealth <= KINDA_SMALL_NUMBER)
+	{
+		ExecuteWallDestruction();
+	}
+	else
+	{
+		OnPlayDamagedCosmetics(CurrentHealth / SafeMaxHealth);
+	}
+
+	return true;
+}
+
 bool AFCDestructibleWall::ReceiveBombDamage_Implementation(float DamageAmount, const FVector& HitLocation, AActor* DamageCauser)
 {
 	if (!HasAuthority() || bIsDestroyed)
@@ -145,6 +189,23 @@ bool AFCDestructibleWall::ReceiveBombDamage_Implementation(float DamageAmount, c
 		return false;
 	}
 
+	if (bDestructibleByCombatDamage && DamageAmount < BombInstantDestroyThreshold)
+	{
+		return false;
+	}
+
+	ExecuteWallDestruction();
+	return true;
+}
+
+void AFCDestructibleWall::ExecuteWallDestruction()
+{
+	if (!HasAuthority() || bIsDestroyed)
+	{
+		return;
+	}
+
+	CurrentHealth = 0.0f;
 	bIsDestroyed = true;
 
 	if (IntactWallMesh)
@@ -154,8 +215,19 @@ bool AFCDestructibleWall::ReceiveBombDamage_Implementation(float DamageAmount, c
 
 	OnPlayDestructionCosmetics();
 	OnWallDestroyed.Broadcast(this);
+}
 
-	return true;
+void AFCDestructibleWall::OnPlayDamagedCosmetics_Implementation(float RemainingHealthRatio)
+{
+	// Blueprint hook for hit flash, cracks, or shake
+}
+
+void AFCDestructibleWall::OnRep_CurrentHealth()
+{
+	if (!bIsDestroyed && bDestructibleByCombatDamage && MaxHealth > KINDA_SMALL_NUMBER)
+	{
+		OnPlayDamagedCosmetics(FMath::Clamp(CurrentHealth / MaxHealth, 0.0f, 1.0f));
+	}
 }
 
 void AFCDestructibleWall::OnPlayDestructionCosmetics_Implementation()
