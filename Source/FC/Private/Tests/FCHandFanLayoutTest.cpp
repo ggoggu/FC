@@ -4,6 +4,7 @@
 #include "UI/ViewModel/FCCardViewModel.h"
 #include "UI/View/FCHandWidget.h"
 #include "UI/View/FCCardWidget.h"
+#include "UI/ViewModel/FCHUDViewModel.h"
 #include "Card/FCCardDeckComponent.h"
 #include "Data/Card/FCCardHandContainer.h"
 #include "Data/Card/FCCardSubsystem.h"
@@ -367,6 +368,44 @@ bool FFCHandFanLayoutTest::RunTest(const FString& Parameters)
 			HandWidget->ClearHeldCard();
 			TestFalse(TEXT("HandWidget ClearHeldCard resets HandViewModel bHasHeldCard"), HandVM->HasHeldCard());
 			TestFalse(TEXT("HandWidget HasHeldCard is false after clear"), HandWidget->HasHeldCard());
+		}
+	}
+
+	// =========================================================================
+	// Test 13: Projectile Card Aiming Invisible Mode & HUD Aim ViewModel State
+	// =========================================================================
+	{
+		UFCCardWidget* CardWidget = NewObject<UFCCardWidget>();
+		TestNotNull(TEXT("CardWidget must instantiate for aiming opacity test"), CardWidget);
+		if (CardWidget)
+		{
+			TestFalse(TEXT("CardWidget should not be in aiming visual state initially"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("CardWidget initial RenderOpacity should be 1.0"), CardWidget->GetRenderOpacity(), 1.0f, 0.01f);
+
+			CardWidget->SetAimingVisualState(true, true);
+			TestTrue(TEXT("SetAimingVisualState(true) should enable aiming visual state"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("Projectile card should become fully invisible (0.0) while aiming"), CardWidget->GetRenderOpacity(), 0.0f, 0.01f);
+
+			// Recycling via SetCardViewModel must always restore opacity to 1.0
+			CardWidget->SetCardViewModel(nullptr);
+			TestFalse(TEXT("SetCardViewModel must clear aiming visual state"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("SetCardViewModel must restore RenderOpacity to 1.0"), CardWidget->GetRenderOpacity(), 1.0f, 0.01f);
+		}
+
+		UFCHUDViewModel* HUDVM = NewObject<UFCHUDViewModel>();
+		TestNotNull(TEXT("HUDViewModel must instantiate for aim state test"), HUDVM);
+		if (HUDVM)
+		{
+			TestFalse(TEXT("Initial bIsAimingProjectileCard should be false"), HUDVM->bIsAimingProjectileCard);
+			HUDVM->SetCardAimState(true, true, true);
+			TestTrue(TEXT("bIsAimingProjectileCard should be true"), HUDVM->bIsAimingProjectileCard);
+			TestTrue(TEXT("bHasLockedAimTarget should be true"), HUDVM->bHasLockedAimTarget);
+			TestTrue(TEXT("bIsAimAligned should be true"), HUDVM->bIsAimAligned);
+
+			HUDVM->SetCardAimState(false, false, false);
+			TestFalse(TEXT("bIsAimingProjectileCard should reset to false"), HUDVM->bIsAimingProjectileCard);
+			TestFalse(TEXT("bHasLockedAimTarget should reset to false"), HUDVM->bHasLockedAimTarget);
+			TestFalse(TEXT("bIsAimAligned should reset to false"), HUDVM->bIsAimAligned);
 		}
 	}
 

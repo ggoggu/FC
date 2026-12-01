@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "AbilitySystem/FCAttributeSet.h"
 #include "AbilitySystem/Effects/FCGE_Damage.h"
+#include "AbilitySystem/Effects/FCGE_MagicShield.h"
 #include "AbilitySystem/ExecCalc/FCExecCalc_Damage.h"
 #include "AbilitySystem/Abilities/FCGA_Ignite.h"
 #include "Character/Player/FCPlayerCharacter.h"
@@ -225,6 +226,88 @@ bool FFCCombatPipelineTest::RunTest(const FString& Parameters)
 		bool bContinue3 = false;
 		Pierce.OnProjectileImpact(Proj, Mob, FHitResult(), bContinue3);
 		TestFalse(TEXT("3rd impact beyond MaxPierceCount=2 must terminate flight"), bContinue3);
+	}
+
+	// =========================================================================
+	// Test 4: UFCGE_MagicShield Blocks Any Single Attack Completely & Disappears
+	// =========================================================================
+	{
+		UFCGE_MagicShield* ShieldCDO = GetMutableDefault<UFCGE_MagicShield>();
+		TestNotNull(TEXT("UFCGE_MagicShield CDO must exist"), ShieldCDO);
+		if (ShieldCDO)
+		{
+			TestEqual(TEXT("UFCGE_MagicShield must have Infinite duration until hit"),
+				ShieldCDO->DurationPolicy, EGameplayEffectDurationType::Infinite);
+		}
+
+		UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false);
+		TestNotNull(TEXT("TestWorld must be created for MagicShield test"), TestWorld);
+		if (TestWorld)
+		{
+			FWorldContext& WorldCtx = GEngine->CreateNewWorldContext(EWorldType::Game);
+			WorldCtx.SetCurrentWorld(TestWorld);
+
+			AFCPlayerCharacter* ShieldedPlayer = TestWorld->SpawnActor<AFCPlayerCharacter>();
+			TestNotNull(TEXT("ShieldedPlayer must spawn"), ShieldedPlayer);
+			if (ShieldedPlayer)
+			{
+				UAbilitySystemComponent* PlayerASC = ShieldedPlayer->GetAbilitySystemComponent();
+				UFCAttributeSet* PlayerAttr = ShieldedPlayer->GetAttributeSet();
+				TestNotNull(TEXT("PlayerASC must exist"), PlayerASC);
+				TestNotNull(TEXT("PlayerAttr must exist"), PlayerAttr);
+
+				if (PlayerASC && PlayerAttr)
+				{
+					PlayerASC->AddAttributeSetSubobject(PlayerAttr);
+					PlayerASC->InitAbilityActorInfo(ShieldedPlayer, ShieldedPlayer);
+					PlayerAttr->InitMaxHealth(100.0f);
+					PlayerAttr->InitHealth(100.0f);
+					PlayerAttr->InitMaxShield(100.0f);
+					PlayerAttr->InitShield(0.0f);
+
+					auto ApplyMagicShield = [PlayerASC]()
+					{
+						FGameplayEffectContextHandle Ctx = PlayerASC->MakeEffectContext();
+						FGameplayEffectSpecHandle Spec = PlayerASC->MakeOutgoingSpec(UFCGE_MagicShield::StaticClass(), 1.0f, Ctx);
+						if (Spec.IsValid())
+						{
+							Spec.Data->SetSetByCallerMagnitude(FCGameplayTags::Data_Magnitude, 20.0f);
+							PlayerASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+						}
+					};
+
+					// Case A: Massive attack (999 damage > 20 shield) is completely blocked and buff disappears
+					ApplyMagicShield();
+					TestTrue(TEXT("Player must have Status.Buff.MagicShield after applying FCGE_MagicShield"),
+						PlayerASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield));
+					TestEqual(TEXT("Shield attribute must be 20 while MagicShield active"), PlayerAttr->GetShield(), 20.0f);
+
+					PlayerAttr->ApplyIncomingDamageValue(999.0f, nullptr, nullptr);
+					TestEqual(TEXT("Health must remain 100 after MagicShield blocks massive attack"), PlayerAttr->GetHealth(), 100.0f);
+					TestFalse(TEXT("Status.Buff.MagicShield must be removed after blocking 1 attack"),
+						PlayerASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield));
+					TestEqual(TEXT("Shield attribute must return to 0 after MagicShield consumed"), PlayerAttr->GetShield(), 0.0f);
+
+					// Case B: Small attack (5 damage < 20 shield) is also completely blocked and buff STILL disappears
+					ApplyMagicShield();
+					TestTrue(TEXT("Player must have Status.Buff.MagicShield on second cast"),
+						PlayerASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield));
+
+					PlayerAttr->ApplyIncomingDamageValue(5.0f, nullptr, nullptr);
+					TestEqual(TEXT("Health must remain 100 after MagicShield blocks small attack"), PlayerAttr->GetHealth(), 100.0f);
+					TestFalse(TEXT("Status.Buff.MagicShield must be removed even after small 5-damage attack"),
+						PlayerASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield));
+					TestEqual(TEXT("Shield attribute must be 0 even after small 5-damage attack"), PlayerAttr->GetShield(), 0.0f);
+
+					// Case C: Next attack after buff disappeared deals normal damage
+					PlayerAttr->ApplyIncomingDamageValue(15.0f, nullptr, nullptr);
+					TestEqual(TEXT("Subsequent attack after MagicShield consumed must deal 15 damage"), PlayerAttr->GetHealth(), 85.0f);
+				}
+			}
+
+			TestWorld->DestroyWorld(false);
+			GEngine->DestroyWorldContext(TestWorld);
+		}
 	}
 
 	return true;

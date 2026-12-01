@@ -76,6 +76,7 @@ public:
 protected:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// Cosmetic Blueprint override for Chaos physics destruction / particle bursts
 	UFUNCTION(BlueprintNativeEvent, Category = "FC|Wall|Cosmetic")

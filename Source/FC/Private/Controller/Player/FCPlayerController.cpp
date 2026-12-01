@@ -12,6 +12,12 @@
 #include "UI/Presenter/FCStatusPresenterComponent.h"
 #include "UI/Presenter/FCHUDPresenterComponent.h"
 #include "Character/FCCharacterBase.h"
+#include "Character/Player/FCPlayerCharacter.h"
+#include "Camera/FCCameraComponent.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Data/Card/FCCardDataAsset.h"
+#include "Data/Card/FCCardSubsystem.h"
+#include "Card/Policies/FCCardTargetPolicyBase.h"
 #include "Gameplay/FCCardPickupActor.h"
 #include "Engine/World.h"
 
@@ -93,6 +99,7 @@ void AFCPlayerController::OnPossess(APawn* InPawn)
 
 void AFCPlayerController::OnUnPossess()
 {
+	EndCardAiming();
 	if (HUDPresenterComponent)
 	{
 		HUDPresenterComponent->UnbindAttributeListeners(StatusPresenterComponent);
@@ -102,11 +109,35 @@ void AFCPlayerController::OnUnPossess()
 
 void AFCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	EndCardAiming();
 	if (HUDPresenterComponent)
 	{
 		HUDPresenterComponent->UnbindAttributeListeners(StatusPresenterComponent);
 	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void AFCPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+
+	if (!IsLocalPlayerController() || !ActiveAimingCard.IsValid())
+	{
+		return;
+	}
+
+	AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn());
+	if (!PlayerChar || PlayerChar->IsDead())
+	{
+		EndCardAiming();
+		return;
+	}
+
+	float TargetYaw = 0.0f;
+	if (ResolveCardAimAndSyncHUD(ActiveAimingCard.Get(), TargetYaw))
+	{
+		PlayerChar->UpdateCardAimYaw(TargetYaw);
+	}
 }
 
 void AFCPlayerController::AcknowledgePossession(APawn* P)
@@ -217,29 +248,194 @@ void AFCPlayerController::SetCardCombatInputMode(bool bEnableCardMode)
 	}
 }
 
+void AFCPlayerController::BeginCardAiming(const UFCCardDataAsset* CardAsset)
+{
+	if (!IsLocalPlayerController())
+	{
+		return;
+	}
+
+	if (!CardAsset || !CardAsset->GameplayData.SpawnsProjectile())
+	{
+		EndCardAiming();
+		return;
+	}
+
+	AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn());
+	if (!PlayerChar || PlayerChar->IsDead())
+	{
+		EndCardAiming();
+		return;
+	}
+
+	ActiveAimingCard = CardAsset;
+
+	float InitialYaw = static_cast<float>(PlayerChar->GetActorRotation().Yaw);
+	ResolveCardAimAndSyncHUD(CardAsset, InitialYaw);
+	PlayerChar->StartCardAiming(InitialYaw);
+}
+
+void AFCPlayerController::EndCardAiming()
+{
+	ActiveAimingCard.Reset();
+
+	if (AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn()))
+	{
+		PlayerChar->StopCardAiming();
+	}
+
+	if (UFCHUDWidget* ActiveHUD = GetHUDWidget())
+	{
+		ActiveHUD->ClearCardAimDisplay();
+	}
+
+	if (UFCHUDViewModel* ActiveVM = GetHUDViewModel())
+	{
+		ActiveVM->SetCardAimState(false, false, false);
+	}
+}
+
+bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardAsset, float& OutAimYaw)
+{
+	const AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn());
+	if (!PlayerChar)
+	{
+		return false;
+	}
+
+	const FFCCardTargetInfo TargetInfo = ResolveCardTargetUnderCursor(CardAsset);
+	const bool bHasLockedTarget = TargetInfo.TargetActor.IsValid();
+
+	FVector TargetWorldPos = static_cast<FVector>(TargetInfo.TargetLocation);
+	if (bHasLockedTarget)
+	{
+		if (const IFCCombatTargetInterface* TargetCombat = Cast<IFCCombatTargetInterface>(TargetInfo.TargetActor.Get()))
+		{
+			TargetWorldPos = TargetCombat->GetCombatAimLocation();
+		}
+		else
+		{
+			TargetWorldPos = TargetInfo.TargetActor->GetActorLocation();
+		}
+	}
+
+	bool bComputedYaw = false;
+	if (!TargetWorldPos.IsZero())
+	{
+		const FVector Dir2D = (TargetWorldPos - PlayerChar->GetActorLocation()).GetSafeNormal2D();
+		if (!Dir2D.IsNearlyZero())
+		{
+			OutAimYaw = static_cast<float>(Dir2D.Rotation().Yaw);
+			bComputedYaw = true;
+		}
+	}
+
+	// Build DPI-aware HUD aiming overlay snapshot from the same single target query
+	FFCCardAimDisplayData AimData;
+	AimData.bIsAiming = true;
+	AimData.bHasLockedTarget = bHasLockedTarget;
+	AimData.bIsFirstPerson = PlayerChar->GetCameraModeComponent() && PlayerChar->GetCameraModeComponent()->IsFirstPerson();
+
+	const float CurrentYaw = static_cast<float>(PlayerChar->GetActorRotation().Yaw);
+	AimData.bIsAligned = bComputedYaw && (FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, OutAimYaw)) <= 8.0f);
+
+	const FVector MuzzleOrigin = PlayerChar->GetCombatAimLocation() + (PlayerChar->GetActorForwardVector() * 80.0f);
+	const float PreviewDist = !TargetWorldPos.IsZero()
+		? FMath::Clamp(FVector::Dist2D(MuzzleOrigin, TargetWorldPos), 250.0f, 1500.0f)
+		: 1000.0f;
+
+	// Compute actual launch forward vector (current Yaw + forward-cone Pitch compensation)
+	FRotator LaunchRot(0.0f, CurrentYaw, 0.0f);
+	if (!TargetWorldPos.IsZero())
+	{
+		const FVector ToTarget = TargetWorldPos - MuzzleOrigin;
+		const FVector Forward2D = PlayerChar->GetActorForwardVector().GetSafeNormal2D();
+		const FVector ToTarget2D = ToTarget.GetSafeNormal2D();
+		const float HorizontalDist = ToTarget.Size2D();
+		if (bHasLockedTarget && !Forward2D.IsNearlyZero() && !ToTarget2D.IsNearlyZero() && HorizontalDist > 10.0f)
+		{
+			if (FVector::DotProduct(Forward2D, ToTarget2D) >= 0.7071f)
+			{
+				LaunchRot.Pitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Z, HorizontalDist)), -35.0f, 35.0f);
+			}
+		}
+	}
+	const FVector ForwardEndWorld = MuzzleOrigin + LaunchRot.Vector() * PreviewDist;
+
+	AimData.bOriginOnScreen = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(this, MuzzleOrigin, AimData.AimOriginWidgetPos, true);
+	AimData.bForwardEndOnScreen = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(this, ForwardEndWorld, AimData.ForwardEndWidgetPos, true);
+	if (!TargetWorldPos.IsZero())
+	{
+		AimData.bTargetOnScreen = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(this, TargetWorldPos, AimData.TargetWidgetPos, true);
+	}
+
+	if (UFCHUDWidget* ActiveHUD = GetHUDWidget())
+	{
+		ActiveHUD->UpdateCardAimDisplay(AimData);
+	}
+
+	if (UFCHUDViewModel* ActiveVM = GetHUDViewModel())
+	{
+		ActiveVM->SetCardAimState(true, AimData.bHasLockedTarget, AimData.bIsAligned);
+	}
+
+	return bComputedYaw;
+}
+
 void AFCPlayerController::RequestPlayCard(const FGuid& CardGuid, const FFCCardTargetInfo& TargetInfo)
 {
-	if (IsLocalPlayerController())
-	{
-		if (AFCCharacterBase* Char = Cast<AFCCharacterBase>(GetPawn()))
-		{
-			const FVector AimPos = TargetInfo.TargetActor.IsValid()
-				? TargetInfo.TargetActor->GetActorLocation()
-				: static_cast<FVector>(TargetInfo.TargetLocation);
+	bool bSpawnsProjectile = false;
+	bool bShouldRotateOnPlay = true;
 
-			if (!AimPos.IsZero())
+	AFCPlayerState* FCPS = GetPlayerState<AFCPlayerState>();
+	UFCCardDeckComponent* DeckComp = FCPS ? FCPS->GetCardDeckComponent() : nullptr;
+
+	if (DeckComp)
+	{
+		if (const FFCCardItem* HandItem = DeckComp->GetHandContainer().FindCard(CardGuid))
+		{
+			if (const UFCCardSubsystem* CardSub = UFCCardSubsystem::GetCardSubsystem(this))
 			{
-				Char->RotateTowardsTarget(AimPos);
+				const FFCCardTableRow* CardRow = CardSub->FindCardRowPtr(HandItem->CardId);
+				const UFCCardDataAsset* CardAsset = CardSub->GetCardDataAsset(HandItem->CardId);
+				const FFCCardGameplayData* CardData = CardRow ? &CardRow->GameplayData : (CardAsset ? &CardAsset->GameplayData : nullptr);
+				if (CardData)
+				{
+					bSpawnsProjectile = CardData->SpawnsProjectile();
+					if (const FFCCardTargetPolicyBase* TargetPolicy = CardData->TargetPolicy.GetPtr())
+					{
+						bShouldRotateOnPlay = TargetPolicy->ShouldRotateCasterOnPlay();
+					}
+				}
 			}
 		}
 	}
 
-	if (AFCPlayerState* FCPS = GetPlayerState<AFCPlayerState>())
+	if (IsLocalPlayerController())
 	{
-		if (UFCCardDeckComponent* DeckComp = FCPS->GetCardDeckComponent())
+		if (bSpawnsProjectile)
 		{
-			DeckComp->Server_PlayCard(CardGuid, TargetInfo);
+			EndCardAiming();
 		}
+		else if (bShouldRotateOnPlay)
+		{
+			if (AFCCharacterBase* Char = Cast<AFCCharacterBase>(GetPawn()))
+			{
+				const FVector AimPos = TargetInfo.TargetActor.IsValid()
+					? TargetInfo.TargetActor->GetActorLocation()
+					: static_cast<FVector>(TargetInfo.TargetLocation);
+
+				if (!AimPos.IsZero())
+				{
+					Char->RotateTowardsTarget(AimPos);
+				}
+			}
+		}
+	}
+
+	if (DeckComp)
+	{
+		DeckComp->Server_PlayCard(CardGuid, TargetInfo);
 	}
 }
 

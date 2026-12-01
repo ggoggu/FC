@@ -112,8 +112,18 @@ void UFCElementOverheadWidget::InitializeWidgetPool()
 
 	StackListContainer->ClearChildren();
 	PooledStackWidgets.Empty(MaxPooledSlots);
+	EnsureWidgetPoolCapacity(MaxPooledSlots);
+}
 
-	for (int32 SlotIndex = 0; SlotIndex < MaxPooledSlots; ++SlotIndex)
+void UFCElementOverheadWidget::EnsureWidgetPoolCapacity(int32 RequiredSlots)
+{
+	if (!StackListContainer || !StackItemWidgetClass || RequiredSlots <= PooledStackWidgets.Num())
+	{
+		return;
+	}
+
+	PooledStackWidgets.Reserve(RequiredSlots);
+	for (int32 SlotIndex = PooledStackWidgets.Num(); SlotIndex < RequiredSlots; ++SlotIndex)
 	{
 		UFCElementStackItemWidget* ItemWidget = CreateWidget<UFCElementStackItemWidget>(this, StackItemWidgetClass);
 		if (ItemWidget)
@@ -130,7 +140,7 @@ void UFCElementOverheadWidget::HandleStacksUpdated(int32 NewTotalStacks)
 {
 	if (bAutoHideWhenEmpty)
 	{
-		SetVisibility((NewTotalStacks > 0) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		SetVisibility((NewTotalStacks > 0) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	if (ViewModel)
@@ -153,14 +163,19 @@ void UFCElementOverheadWidget::HandleStacksUpdated(int32 NewTotalStacks)
 
 void UFCElementOverheadWidget::RefreshStackWidgets()
 {
+	static const TArray<FGameplayTag> EmptyStacks;
+	const TArray<FGameplayTag>& CurrentStacks = ViewModel ? ViewModel->GetCurrentStacks() : EmptyStacks;
+	const int32 ActiveCount = CurrentStacks.Num();
+
 	if (PooledStackWidgets.Num() == 0)
 	{
 		InitializeWidgetPool();
 	}
 
-	static const TArray<FGameplayTag> EmptyStacks;
-	const TArray<FGameplayTag>& CurrentStacks = ViewModel ? ViewModel->GetCurrentStacks() : EmptyStacks;
-	const int32 ActiveCount = CurrentStacks.Num();
+	if (ActiveCount > PooledStackWidgets.Num())
+	{
+		EnsureWidgetPoolCapacity(ActiveCount);
+	}
 
 	for (int32 Index = 0; Index < PooledStackWidgets.Num(); ++Index)
 	{
@@ -173,7 +188,7 @@ void UFCElementOverheadWidget::RefreshStackWidgets()
 		if (Index < ActiveCount)
 		{
 			SlotWidget->SetElement(CurrentStacks[Index], Index);
-			SlotWidget->SetVisibility(ESlateVisibility::Visible);
+			SlotWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		}
 		else
 		{

@@ -80,6 +80,15 @@ enum class EFCRoomState : uint8
 };
 
 UENUM(BlueprintType)
+enum class EFCRoomVisibilityMode : uint8
+{
+	/** Only the local player's current room (plus transition neighbor in doorways) is visible. Maximizes rendering/Lumen/VFX culling. */
+	CurrentRoomOnly UMETA(DisplayName = "Current Room Only"),
+	/** Rooms remain visible once the local player has entered them; unvisited rooms stay hidden. */
+	VisitedRooms    UMETA(DisplayName = "Visited Rooms")
+};
+
+UENUM(BlueprintType)
 enum class EFCDungeonLayoutPattern : uint8
 {
 	Compact    UMETA(DisplayName = "Compact (Square Cluster)"),

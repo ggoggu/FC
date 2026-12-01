@@ -1,7 +1,11 @@
 #include "Map/FCRoomBase.h"
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/LightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/ChildActorComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -10,13 +14,18 @@
 #include "Gameplay/Spawner/FCMobSpawnerBase.h"
 #include "Map/FCDoorBase.h"
 #include "Map/FCDestructibleWall.h"
+#include "Map/FCRoomVisibilitySubsystem.h"
 #include "Map/FCWallBase.h"
+#include "Map/Props/FCFloorHazardZone.h"
 #include "Net/UnrealNetwork.h"
+#include "NiagaraComponent.h"
 
 AFCRoomBase::AFCRoomBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	DefaultDoorClass = AFCDoorBase::StaticClass();
 	DefaultSecretWallClass = AFCDestructibleWall::StaticClass();
@@ -59,6 +68,10 @@ AFCRoomBase::AFCRoomBase()
 	RoomBoundsTrigger->SetBoxExtent(FVector(1200.0f, 1200.0f, 300.0f));
 	RoomBoundsTrigger->SetRelativeLocation(FVector(0.0f, 0.0f, 300.0f));
 	RoomBoundsTrigger->SetCollisionProfileName(TEXT("Trigger"));
+
+	WallInstancedMesh = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("WallInstancedMesh"));
+	WallInstancedMesh->SetupAttachment(SceneRoot);
+	WallInstancedMesh->SetCollisionProfileName(TEXT("BlockAll"));
 }
 
 void AFCRoomBase::OnConstruction(const FTransform& Transform)
@@ -75,19 +88,37 @@ void AFCRoomBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (RoomBoundsTrigger)
+	{
+		RoomBoundsTrigger->OnComponentBeginOverlap.AddDynamic(this, &AFCRoomBase::OnRoomBoundsBeginOverlap);
+		RoomBoundsTrigger->OnComponentEndOverlap.AddDynamic(this, &AFCRoomBase::OnRoomBoundsEndOverlap);
+	}
+
 	if (HasAuthority())
 	{
-		if (RoomBoundsTrigger)
-		{
-			RoomBoundsTrigger->OnComponentBeginOverlap.AddDynamic(this, &AFCRoomBase::OnRoomBoundsBeginOverlap);
-		}
-
 		FindAndRegisterChildSpawners();
+		UpdateRoomPropSimulation();
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterRoom(this);
+		}
 	}
 }
 
 void AFCRoomBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->UnregisterRoom(this);
+		}
+	}
+
 	Super::EndPlay(EndPlayReason);
 	CleanupSpawnedActors();
 }
@@ -155,6 +186,14 @@ void AFCRoomBase::CleanupSpawnedActors()
 		}
 	}
 	SpawnedWalls.Empty();
+
+	if (WallInstancedMesh)
+	{
+		WallInstancedMesh->ClearInstances();
+	}
+
+	ChildHazardZones.Empty();
+	OccupyingPlayers.Empty();
 }
 
 void AFCRoomBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -165,8 +204,9 @@ void AFCRoomBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME_CONDITION(AFCRoomBase, RoomState, COND_None);
 	DOREPLIFETIME_CONDITION(AFCRoomBase, bIsDiscovered, COND_None);
 	DOREPLIFETIME_CONDITION(AFCRoomBase, bIsVisited, COND_None);
-	DOREPLIFETIME_CONDITION(AFCRoomBase, DoorOffset, COND_None);
-	DOREPLIFETIME_CONDITION(AFCRoomBase, bManageDoorsExternally, COND_None);
+	DOREPLIFETIME_CONDITION(AFCRoomBase, DoorOffset, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFCRoomBase, bManageDoorsExternally, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFCRoomBase, DirectionOpeningWidths, COND_InitialOnly);
 }
 
 void AFCRoomBase::InitializeRoom(const FFCRoomData& InRoomData)
@@ -176,6 +216,7 @@ void AFCRoomBase::InitializeRoom(const FFCRoomData& InRoomData)
 		return;
 	}
 
+	FlushNetDormancy();
 	ServerRoomData = InRoomData;
 	if (bIsDiscovered)
 	{
@@ -195,6 +236,26 @@ void AFCRoomBase::InitializeRoom(const FFCRoomData& InRoomData)
 		DoorOffset = RoomBoundsTrigger->GetUnscaledBoxExtent().X;
 	}
 
+	// Cache authoritative doorway opening widths for deterministic client/server ISM wall builds
+	const uint8 AllDirs[4] = { EFCDungeonDoor::North, EFCDungeonDoor::South, EFCDungeonDoor::East, EFCDungeonDoor::West };
+	for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+	{
+		TSubclassOf<AFCDoorBase> DirDoorClass = GetDirectionDoorClass(AllDirs[DirIdx]);
+		if (!DirDoorClass)
+		{
+			DirDoorClass = DefaultDoorClass ? DefaultDoorClass : TSubclassOf<AFCDoorBase>(AFCDoorBase::StaticClass());
+		}
+		float OpeningW = 300.0f;
+		if (DirDoorClass)
+		{
+			if (const AFCDoorBase* DoorCDO = GetDefault<AFCDoorBase>(DirDoorClass))
+			{
+				OpeningW = DoorCDO->GetDoorWidth();
+			}
+		}
+		DirectionOpeningWidths[DirIdx] = OpeningW;
+	}
+
 	ApplyTriggerBoundaryInset();
 	UpdateDoorSockets();
 
@@ -208,6 +269,7 @@ void AFCRoomBase::SetRoomState(EFCRoomState NewState)
 		return;
 	}
 
+	FlushNetDormancy();
 	RoomState = NewState;
 
 	if (RoomState == EFCRoomState::Active)
@@ -236,6 +298,7 @@ void AFCRoomBase::SetDiscovered(bool bNewDiscovered)
 		return;
 	}
 
+	FlushNetDormancy();
 	bIsDiscovered = bNewDiscovered;
 	RoomData = bIsDiscovered ? ServerRoomData : FFCRoomData();
 	OnRoomDiscoveryChanged.Broadcast(this, bIsDiscovered);
@@ -248,6 +311,7 @@ void AFCRoomBase::SetVisited(bool bNewVisited)
 		return;
 	}
 
+	FlushNetDormancy();
 	bIsVisited = bNewVisited;
 	if (bIsVisited)
 	{
@@ -307,9 +371,14 @@ void AFCRoomBase::FindAndRegisterChildSpawners()
 			continue;
 		}
 
-		if (AFCMobSpawnerBase* Spawner = Cast<AFCMobSpawnerBase>(Comp->GetChildActor()))
+		AActor* ChildActor = Comp->GetChildActor();
+		if (AFCMobSpawnerBase* Spawner = Cast<AFCMobSpawnerBase>(ChildActor))
 		{
 			RegisterChildSpawner(Spawner);
+		}
+		else if (AFCFloorHazardZone* Hazard = Cast<AFCFloorHazardZone>(ChildActor))
+		{
+			RegisterChildHazardZone(Hazard);
 		}
 	}
 
@@ -320,6 +389,250 @@ void AFCRoomBase::FindAndRegisterChildSpawners()
 		if (AFCMobSpawnerBase* Spawner = Cast<AFCMobSpawnerBase>(AttachedActor))
 		{
 			RegisterChildSpawner(Spawner);
+		}
+		else if (AFCFloorHazardZone* Hazard = Cast<AFCFloorHazardZone>(AttachedActor))
+		{
+			RegisterChildHazardZone(Hazard);
+		}
+	}
+}
+
+void AFCRoomBase::RegisterChildHazardZone(AFCFloorHazardZone* HazardZone)
+{
+	if (!HasAuthority() || !IsValid(HazardZone))
+	{
+		return;
+	}
+
+	if (!ChildHazardZones.Contains(HazardZone))
+	{
+		ChildHazardZones.Add(HazardZone);
+	}
+
+	HazardZone->SetSimulationEnabled(GetOccupyingPlayerCount() > 0);
+}
+
+int32 AFCRoomBase::GetOccupyingPlayerCount() const
+{
+	int32 ValidCount = 0;
+	for (const TWeakObjectPtr<APawn>& PawnPtr : OccupyingPlayers)
+	{
+		if (PawnPtr.IsValid())
+		{
+			++ValidCount;
+		}
+	}
+	return ValidCount;
+}
+
+void AFCRoomBase::UpdateRoomPropSimulation()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	for (auto It = OccupyingPlayers.CreateIterator(); It; ++It)
+	{
+		if (!It->IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	const bool bHasOccupyingPlayer = OccupyingPlayers.Num() > 0;
+	for (int32 Idx = ChildHazardZones.Num() - 1; Idx >= 0; --Idx)
+	{
+		if (AFCFloorHazardZone* Hazard = ChildHazardZones[Idx].Get())
+		{
+			Hazard->SetSimulationEnabled(bHasOccupyingPlayer);
+		}
+		else
+		{
+			ChildHazardZones.RemoveAtSwap(Idx);
+		}
+	}
+}
+
+void AFCRoomBase::SetRoomVisuallyActive(bool bVisible)
+{
+	bIsVisuallyActive = bVisible;
+	const bool bShouldHide = !bVisible;
+
+	SetActorHiddenInGame(bShouldHide);
+
+	// Propagate visibility to blueprint-placed ChildActorComponents (spawners, props, cover)
+	TArray<UChildActorComponent*> ChildActorComps;
+	GetComponents<UChildActorComponent>(ChildActorComps);
+	for (UChildActorComponent* Comp : ChildActorComps)
+	{
+		if (Comp)
+		{
+			if (AActor* ChildActor = Comp->GetChildActor())
+			{
+				ChildActor->SetActorHiddenInGame(bShouldHide);
+			}
+		}
+	}
+
+	// Propagate visibility to attached non-player actors
+	TArray<AActor*> AttachedActors;
+	GetAttachedActors(AttachedActors);
+	for (AActor* AttachedActor : AttachedActors)
+	{
+		if (!IsValid(AttachedActor))
+		{
+			continue;
+		}
+		if (const APawn* AttachedPawn = Cast<APawn>(AttachedActor))
+		{
+			if (AttachedPawn->IsPlayerControlled())
+			{
+				continue;
+			}
+		}
+		AttachedActor->SetActorHiddenInGame(bShouldHide);
+	}
+
+	// Propagate visibility to legacy spawned wall actors if present
+	for (TObjectPtr<AFCWallBase>& Wall : SpawnedWalls)
+	{
+		if (IsValid(Wall))
+		{
+			Wall->SetActorHiddenInGame(bShouldHide);
+		}
+	}
+
+	// Cull dynamic lights, Niagara VFX, and Audio components inside hidden rooms
+	TArray<ULightComponent*> LightComps;
+	GetComponents<ULightComponent>(LightComps);
+	for (ULightComponent* LightComp : LightComps)
+	{
+		if (LightComp)
+		{
+			LightComp->SetVisibility(bVisible);
+		}
+	}
+
+	TArray<UNiagaraComponent*> NiagaraComps;
+	GetComponents<UNiagaraComponent>(NiagaraComps);
+	for (UNiagaraComponent* NiagaraComp : NiagaraComps)
+	{
+		if (NiagaraComp)
+		{
+			if (bVisible)
+			{
+				NiagaraComp->Activate(false);
+			}
+			else
+			{
+				NiagaraComp->DeactivateImmediate();
+			}
+		}
+	}
+
+	if (bShouldHide)
+	{
+		TArray<UAudioComponent*> AudioComps;
+		GetComponents<UAudioComponent>(AudioComps);
+		for (UAudioComponent* AudioComp : AudioComps)
+		{
+			if (AudioComp && AudioComp->IsPlaying())
+			{
+				AudioComp->Stop();
+			}
+		}
+	}
+
+	// Propagate visibility to room-owned active monsters and spawner mobs
+	for (const TWeakObjectPtr<APawn>& MonsterPtr : ActiveMonsters)
+	{
+		if (APawn* Monster = MonsterPtr.Get())
+		{
+			Monster->SetActorHiddenInGame(bShouldHide);
+		}
+	}
+
+	for (TObjectPtr<AFCMobSpawnerBase>& Spawner : ChildSpawners)
+	{
+		if (IsValid(Spawner))
+		{
+			TArray<AFCMobCharacter*> SpawnerMobs;
+			Spawner->GetActiveMobs(SpawnerMobs);
+			for (AFCMobCharacter* Mob : SpawnerMobs)
+			{
+				if (IsValid(Mob))
+				{
+					Mob->SetActorHiddenInGame(bShouldHide);
+				}
+			}
+		}
+	}
+}
+
+void AFCRoomBase::SetCeilingHiddenForTopDown(bool bHideCeiling)
+{
+	if (bCeilingHiddenForTopDown == bHideCeiling)
+	{
+		return;
+	}
+	bCeilingHiddenForTopDown = bHideCeiling;
+
+	auto IsCeilingNameOrTag = [](const UActorComponent* Comp) -> bool
+	{
+		if (!Comp)
+		{
+			return false;
+		}
+		const FString Name = Comp->GetName();
+		if (Name.Contains(TEXT("Ceiling"), ESearchCase::IgnoreCase) ||
+			Name.Contains(TEXT("Roof"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+		for (const FName& Tag : Comp->ComponentTags)
+		{
+			const FString TagStr = Tag.ToString();
+			if (TagStr.Contains(TEXT("Ceiling"), ESearchCase::IgnoreCase) ||
+				TagStr.Contains(TEXT("Roof"), ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	TArray<UStaticMeshComponent*> MeshComps;
+	GetComponents<UStaticMeshComponent>(MeshComps);
+	for (UStaticMeshComponent* MeshComp : MeshComps)
+	{
+		if (!MeshComp || MeshComp == WallInstancedMesh)
+		{
+			continue;
+		}
+
+		const FString CompName = MeshComp->GetName();
+		const bool bNamedWallOrFloor = CompName.Contains(TEXT("Wall"), ESearchCase::IgnoreCase) ||
+			CompName.Contains(TEXT("Floor"), ESearchCase::IgnoreCase);
+		const bool bAtCeilingHeight = !bNamedWallOrFloor && (MeshComp->GetRelativeLocation().Z >= WallHeight - 20.0f);
+
+		if (IsCeilingNameOrTag(MeshComp) || bAtCeilingHeight)
+		{
+			MeshComp->SetHiddenInGame(bHideCeiling);
+			MeshComp->SetVisibility(!bHideCeiling, false);
+		}
+	}
+
+	TArray<UChildActorComponent*> ChildActorComps;
+	GetComponents<UChildActorComponent>(ChildActorComps);
+	for (UChildActorComponent* ChildComp : ChildActorComps)
+	{
+		if (IsCeilingNameOrTag(ChildComp))
+		{
+			if (AActor* ChildActor = ChildComp->GetChildActor())
+			{
+				ChildActor->SetActorHiddenInGame(bHideCeiling || !bIsVisuallyActive);
+			}
 		}
 	}
 }
@@ -411,8 +724,219 @@ FTransform AFCRoomBase::GetPlayerSpawnTransform() const
 	return GetActorTransform();
 }
 
+float AFCRoomBase::GetOpeningWidthForDirection(uint8 DirectionBit) const
+{
+	const float RoomSpan = DoorOffset * 2.0f;
+	const int32 Idx = EFCDungeonDoor::DirectionBitToIndex(DirectionBit);
+	float OpeningWidth = 300.0f;
+
+	if (Idx >= 0 && Idx < 4 && DirectionOpeningWidths[Idx] > KINDA_SMALL_NUMBER)
+	{
+		OpeningWidth = DirectionOpeningWidths[Idx];
+	}
+	else if (HasAuthority())
+	{
+		TSubclassOf<AFCDoorBase> DirDoorClass = GetDirectionDoorClass(DirectionBit);
+		if (!DirDoorClass)
+		{
+			DirDoorClass = DefaultDoorClass ? DefaultDoorClass : TSubclassOf<AFCDoorBase>(AFCDoorBase::StaticClass());
+		}
+		if (DirDoorClass)
+		{
+			if (const AFCDoorBase* DoorCDO = GetDefault<AFCDoorBase>(DirDoorClass))
+			{
+				OpeningWidth = DoorCDO->GetDoorWidth();
+			}
+		}
+	}
+
+	return FMath::Clamp(OpeningWidth, 50.0f, FMath::Max(50.0f, RoomSpan - 100.0f));
+}
+
+void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
+{
+	if (!WallInstancedMesh)
+	{
+		return;
+	}
+
+	WallInstancedMesh->ClearInstances();
+
+	// Copy StaticMesh and Materials from DefaultWallClass CDO so Blueprint wall styling is preserved
+	TSubclassOf<AFCWallBase> WallClassSource = DefaultWallClass ? DefaultWallClass : TSubclassOf<AFCWallBase>(AFCWallBase::StaticClass());
+	if (!WallInstancedMesh->GetStaticMesh() && WallClassSource)
+	{
+		if (const AFCWallBase* WallCDO = GetDefault<AFCWallBase>(WallClassSource))
+		{
+			if (const UStaticMeshComponent* CDOMeshComp = WallCDO->GetWallMeshComponent())
+			{
+				if (UStaticMesh* WallStaticMesh = CDOMeshComp->GetStaticMesh())
+				{
+					WallInstancedMesh->SetStaticMesh(WallStaticMesh);
+				}
+				const int32 NumMaterials = CDOMeshComp->GetNumMaterials();
+				for (int32 MatIdx = 0; MatIdx < NumMaterials; ++MatIdx)
+				{
+					if (UMaterialInterface* Mat = CDOMeshComp->GetMaterial(MatIdx))
+					{
+						WallInstancedMesh->SetMaterial(MatIdx, Mat);
+					}
+				}
+			}
+		}
+	}
+
+	FBox MeshBounds(FVector(-50.0f, -50.0f, -50.0f), FVector(50.0f, 50.0f, 50.0f));
+	if (const UStaticMesh* StaticMesh = WallInstancedMesh->GetStaticMesh())
+	{
+		const FBox AssetBounds = StaticMesh->GetBoundingBox();
+		if (AssetBounds.IsValid)
+		{
+			MeshBounds = AssetBounds;
+		}
+	}
+
+	const FVector MeshSize = MeshBounds.GetSize();
+	if (MeshSize.X <= KINDA_SMALL_NUMBER || MeshSize.Y <= KINDA_SMALL_NUMBER || MeshSize.Z <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	const FVector MeshCenter = MeshBounds.GetCenter();
+	const float RoomSpan = DoorOffset * 2.0f;
+	const float EffectiveWallThickness = FMath::Max(10.0f, WallThickness);
+	const float EffectiveWallHeight = FMath::Max(100.0f, WallHeight);
+	const float WallCenterDist = DoorOffset + EffectiveWallThickness * 0.5f;
+	const float LintelBottomZ = FloorThickness + DoorOpeningHeight;
+	const float LintelHeight = FMath::Max(0.0f, EffectiveWallHeight - LintelBottomZ);
+
+	auto AddSizedWallInstance = [&](const FVector& LocalPos, const FRotator& LocalRot, const FVector& Dimensions, float BaseZOffset)
+	{
+		if (Dimensions.X <= KINDA_SMALL_NUMBER || Dimensions.Y <= KINDA_SMALL_NUMBER || Dimensions.Z <= KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+
+		const FVector TargetScale(
+			Dimensions.X / MeshSize.X,
+			Dimensions.Y / MeshSize.Y,
+			Dimensions.Z / MeshSize.Z
+		);
+		const FVector TargetRelLocation(
+			-MeshCenter.X * TargetScale.X,
+			-MeshCenter.Y * TargetScale.Y,
+			BaseZOffset - MeshBounds.Min.Z * TargetScale.Z
+		);
+
+		const FTransform MeshLocalTransform(FQuat::Identity, TargetRelLocation, TargetScale);
+		const FTransform WallFrameTransform(LocalRot, LocalPos, FVector::OneVector);
+		const FTransform InstanceLocalTransform = MeshLocalTransform * WallFrameTransform;
+		WallInstancedMesh->AddInstance(InstanceLocalTransform, false);
+	};
+
+	// 4 non-overlapping corner pillars strictly filling [+-DoorOffset, +-(DoorOffset + WallThickness)]
+	const FVector PillarDimensions(EffectiveWallThickness, EffectiveWallThickness, EffectiveWallHeight);
+	AddSizedWallInstance(FVector(WallCenterDist,  WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	AddSizedWallInstance(FVector(-WallCenterDist, WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	AddSizedWallInstance(FVector(WallCenterDist, -WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	AddSizedWallInstance(FVector(-WallCenterDist,-WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+
+	auto AddBoundaryInstances = [&](uint8 DirectionBit, const FVector& OutwardDir, const FVector& LateralDir, const FRotator& FaceRot)
+	{
+		const FVector WallCenter = OutwardDir * WallCenterDist;
+
+		if (DoorMask & DirectionBit)
+		{
+			const float OpeningWidth = GetOpeningWidthForDirection(DirectionBit);
+
+			// Left and right flanking wall segments cleanly framing the doorway opening without overlap
+			const float SideSegmentLength = (RoomSpan - OpeningWidth) * 0.5f;
+			if (SideSegmentLength > KINDA_SMALL_NUMBER)
+			{
+				const float SideCenterOffset = (OpeningWidth + SideSegmentLength) * 0.5f;
+				const FVector SideDimensions(EffectiveWallThickness, SideSegmentLength, EffectiveWallHeight);
+				AddSizedWallInstance(WallCenter - LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				AddSizedWallInstance(WallCenter + LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+			}
+
+			// Header/lintel wall above the doorway opening
+			if (LintelHeight > KINDA_SMALL_NUMBER)
+			{
+				const FVector LintelDimensions(EffectiveWallThickness, OpeningWidth, LintelHeight);
+				AddSizedWallInstance(WallCenter, FaceRot, LintelDimensions, LintelBottomZ);
+			}
+		}
+		else if (SecretDoorMask & DirectionBit)
+		{
+			// Secret passage - boundary is handled by AFCDestructibleWall spanning [-DoorOffset, +DoorOffset]
+		}
+		else
+		{
+			// Non-door direction: solid wall strictly between corner pillars
+			const FVector WallDimensions(EffectiveWallThickness, RoomSpan, EffectiveWallHeight);
+			AddSizedWallInstance(WallCenter, FaceRot, WallDimensions, 0.0f);
+		}
+	};
+
+	AddBoundaryInstances(EFCDungeonDoor::North, FVector(0.0f,  1.0f, 0.0f), FVector(-1.0f,  0.0f, 0.0f), FRotator(0.0f,  90.0f, 0.0f));
+	AddBoundaryInstances(EFCDungeonDoor::South, FVector(0.0f, -1.0f, 0.0f), FVector( 1.0f,  0.0f, 0.0f), FRotator(0.0f, -90.0f, 0.0f));
+	AddBoundaryInstances(EFCDungeonDoor::East,  FVector( 1.0f, 0.0f, 0.0f), FVector( 0.0f,  1.0f, 0.0f), FRotator(0.0f,   0.0f, 0.0f));
+	AddBoundaryInstances(EFCDungeonDoor::West,  FVector(-1.0f, 0.0f, 0.0f), FVector( 0.0f, -1.0f, 0.0f), FRotator(0.0f, 180.0f, 0.0f));
+}
+
 void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 {
+	if (bUseInstancedWalls)
+	{
+		RebuildInstancedWalls(DoorMask, GetRoomData().SecretDoorMask);
+
+		// Spawn locally owned doors only on the authoritative server when not managed externally
+		if (!HasAuthority() || bManageDoorsExternally)
+		{
+			return;
+		}
+
+		UWorld* World = GetWorld();
+		if (!World)
+		{
+			return;
+		}
+
+		for (TObjectPtr<AFCDoorBase>& Door : ConnectedDoors)
+		{
+			if (IsValid(Door) && !Door->IsActorBeingDestroyed())
+			{
+				Door->Destroy();
+			}
+		}
+		ConnectedDoors.Empty();
+
+		TSubclassOf<AFCDoorBase> DoorClassToSpawn = DefaultDoorClass ? DefaultDoorClass : TSubclassOf<AFCDoorBase>(AFCDoorBase::StaticClass());
+		const uint8 AllDirs[4] = { EFCDungeonDoor::North, EFCDungeonDoor::South, EFCDungeonDoor::East, EFCDungeonDoor::West };
+		for (uint8 DirectionBit : AllDirs)
+		{
+			if (DoorMask & DirectionBit)
+			{
+				TSubclassOf<AFCDoorBase> DirDoorClass = GetDirectionDoorClass(DirectionBit);
+				if (!DirDoorClass)
+				{
+					DirDoorClass = DoorClassToSpawn;
+				}
+				const FTransform SocketTransform = GetDoorSocketTransform(DirectionBit);
+				FActorSpawnParameters SpawnParams;
+				SpawnParams.Owner = this;
+				SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+				AFCDoorBase* NewDoor = World->SpawnActor<AFCDoorBase>(DirDoorClass, SocketTransform.GetLocation(), SocketTransform.GetRotation().Rotator(), SpawnParams);
+				if (NewDoor)
+				{
+					ConnectedDoors.Add(NewDoor);
+				}
+			}
+		}
+		return;
+	}
+
 	if (!HasAuthority())
 	{
 		return;
@@ -562,16 +1086,31 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 void AFCRoomBase::OnRoomBoundsBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
 	APawn* OverlappingPawn = Cast<APawn>(OtherActor);
 	if (!OverlappingPawn || !OverlappingPawn->IsPlayerControlled())
 	{
 		return;
 	}
+
+	// Client-local presentation visibility update (Tier 4)
+	if (UFCRoomVisibilitySubsystem::IsLocalPlayerPawn(OverlappingPawn))
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+			{
+				VisibilitySubsystem->NotifyLocalPawnEnteredRoom(this, OverlappingPawn);
+			}
+		}
+	}
+
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	OccupyingPlayers.Add(OverlappingPawn);
+	UpdateRoomPropSimulation();
 
 	SetVisited(true);
 
@@ -579,6 +1118,24 @@ void AFCRoomBase::OnRoomBoundsBeginOverlap(UPrimitiveComponent* OverlappedCompon
 	{
 		SetRoomState(EFCRoomState::Active);
 	}
+}
+
+void AFCRoomBase::OnRoomBoundsEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	APawn* ExitingPawn = Cast<APawn>(OtherActor);
+	if (!ExitingPawn || !ExitingPawn->IsPlayerControlled())
+	{
+		return;
+	}
+
+	OccupyingPlayers.Remove(ExitingPawn);
+	UpdateRoomPropSimulation();
 }
 
 void AFCRoomBase::HandleCombatTriggered_Implementation()
@@ -731,6 +1288,7 @@ void AFCRoomBase::SetDoorOffset(float NewDoorOffset)
 		return;
 	}
 
+	FlushNetDormancy();
 	DoorOffset = FMath::Max(100.0f, NewDoorOffset);
 	if (bTriggerInsetApplied)
 	{
@@ -796,7 +1354,15 @@ void AFCRoomBase::SetDirectionDoorClass(uint8 DirectionBit, TSubclassOf<AFCDoorB
 		{
 			DirectionDoorClasses.Init(nullptr, 4);
 		}
+		FlushNetDormancy();
 		DirectionDoorClasses[Idx] = InDoorClass;
+		if (InDoorClass)
+		{
+			if (const AFCDoorBase* DoorCDO = GetDefault<AFCDoorBase>(InDoorClass))
+			{
+				DirectionOpeningWidths[Idx] = DoorCDO->GetDoorWidth();
+			}
+		}
 		UpdateDoorSockets();
 	}
 }
@@ -813,9 +1379,9 @@ TSubclassOf<AFCDoorBase> AFCRoomBase::GetDirectionDoorClass(uint8 DirectionBit) 
 
 float AFCRoomBase::GetDoorOffsetForDirection(uint8 DirectionBit) const
 {
-	// When doors are managed externally (e.g. by AFCDungeonManager), CellSize (6300cm)
-	// already allocates the DoorWidth (300cm) gap between room boundaries.
-	// Therefore, sockets remain flush with the room boundary (DoorOffset = 3000cm).
+	// When doors are managed externally (e.g. by AFCDungeonManager), CellSize (2600cm)
+	// already allocates the DoorWidth (200cm) gap between room boundaries.
+	// Therefore, sockets remain flush with the room boundary (DoorOffset = 1200cm).
 	if (bManageDoorsExternally)
 	{
 		return DoorOffset;

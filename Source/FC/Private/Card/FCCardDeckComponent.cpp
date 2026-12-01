@@ -593,8 +593,9 @@ void UFCCardDeckComponent::Server_PlayCard_Implementation(const FGuid& CardGuid,
 		}
 	}
 
-	// 7. Orient caster if requested by TargetPolicy
-	if (TargetPolicy && TargetPolicy->ShouldRotateCasterOnPlay())
+	// 7. Orient caster if requested by TargetPolicy (projectile cards rotate while held instead of snapping on play)
+	const bool bSpawnsProjectile = CardData && CardData->SpawnsProjectile();
+	if (TargetPolicy && TargetPolicy->ShouldRotateCasterOnPlay() && !bSpawnsProjectile)
 	{
 		const AActor* PrimaryTarget = Context.GetPrimaryTarget();
 		const FVector AimPos = PrimaryTarget ? PrimaryTarget->GetActorLocation() : Context.VerifiedAimLocation;

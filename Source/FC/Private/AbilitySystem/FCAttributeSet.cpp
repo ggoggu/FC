@@ -2,6 +2,7 @@
 #include "Net/UnrealNetwork.h"
 #include "GameplayEffectExtension.h"
 #include "Character/FCCharacterBase.h"
+#include "Data/FCGameplayTags.h"
 #include "Engine/DamageEvents.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Controller.h"
@@ -142,6 +143,23 @@ float UFCAttributeSet::ApplyIncomingDamageValue(float RawDamage, AActor* Instiga
 			InitShield(NewVal);
 		}
 	};
+
+	// Magic Shield buff blocks any single incoming attack completely, then disappears.
+	if (TargetASC && TargetASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield))
+	{
+		FGameplayTagContainer MagicShieldTags;
+		MagicShieldTags.AddTag(FCGameplayTags::Status_Buff_MagicShield);
+		TargetASC->RemoveActiveEffectsWithGrantedTags(MagicShieldTags);
+		if (TargetASC->HasMatchingGameplayTag(FCGameplayTags::Status_Buff_MagicShield))
+		{
+			TargetASC->RemoveLooseGameplayTag(FCGameplayTags::Status_Buff_MagicShield);
+		}
+		if (GetShield() > 0.0f)
+		{
+			SafeSetShield(0.0f);
+		}
+		return 0.0f;
+	}
 
 	float RemainingDamage = RawDamage;
 	const float CurrentShield = GetShield();

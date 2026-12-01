@@ -7,11 +7,13 @@
 
 class UBoxComponent;
 class USceneComponent;
+class UInstancedStaticMeshComponent;
 class AFCDoorBase;
 class AFCDestructibleWall;
 class AFCWallBase;
 class AFCMobSpawnerBase;
 class AFCMobCharacter;
+class AFCFloorHazardZone;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnFCRoomStateChanged, AFCRoomBase*, Room, EFCRoomState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnFCRoomDiscoveryChanged, AFCRoomBase*, Room, bool, bDiscovered);
@@ -83,6 +85,31 @@ public:
 	float GetTriggerBoundaryInset() const { return TriggerBoundaryInset; }
 
 	UBoxComponent* GetRoomBoundsTrigger() const { return RoomBoundsTrigger; }
+	UInstancedStaticMeshComponent* GetWallInstancedMeshComponent() const { return WallInstancedMesh; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Room|Walls")
+	bool IsUsingInstancedWalls() const { return bUseInstancedWalls; }
+
+	/** Client-side presentation culling: toggles visibility of this room, its walls, child props, lights, VFX, and room mobs without altering server collision. */
+	UFUNCTION(BlueprintCallable, Category = "FC|Room|Visibility")
+	void SetRoomVisuallyActive(bool bVisible);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
+	bool IsRoomVisuallyActive() const { return bIsVisuallyActive; }
+
+	/** Client-side presentation toggle hiding room ceiling/roof meshes during top-down camera mode. */
+	UFUNCTION(BlueprintCallable, Category = "FC|Room|Visibility")
+	void SetCeilingHiddenForTopDown(bool bHideCeiling);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
+	bool IsCeilingHiddenForTopDown() const { return bCeilingHiddenForTopDown; }
+
+	/** Registers a floor hazard zone owned by this room so it hibernates while no players occupy the room (Server authoritative). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Room|Optimization")
+	void RegisterChildHazardZone(AFCFloorHazardZone* HazardZone);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Room|Optimization")
+	int32 GetOccupyingPlayerCount() const;
 
 	UFUNCTION(BlueprintCallable, Category = "FC|Room|Doors")
 	void UpdateDoorSockets();
@@ -114,6 +141,7 @@ public:
 		{
 			return;
 		}
+		FlushNetDormancy();
 		bManageDoorsExternally = bEnable;
 	}
 
@@ -162,6 +190,10 @@ protected:
 	UFUNCTION()
 	virtual void OnRoomBoundsBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	virtual void OnRoomBoundsEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
 	// Combat & Wave handling
 	UFUNCTION(BlueprintNativeEvent, Category = "FC|Room|Combat")
@@ -224,6 +256,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
 	TObjectPtr<UBoxComponent> RoomBoundsTrigger;
+
+	/** Consolidated instanced static mesh rendering all static perimeter walls, pillars, flanking segments, and lintels in 1 draw call with 0 replicated wall actors. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> WallInstancedMesh;
 
 	// Modular Assets Classes
 	UPROPERTY(EditDefaultsOnly, Category = "FC|Room|Classes")
@@ -294,6 +330,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FC|Room|Doors", meta = (ClampMin = "0.0"))
 	float TriggerBoundaryInset = 140.0f;
 
+	/** If true, renders perimeter walls via WallInstancedMesh (1 draw call, 0 wall actors) instead of spawning separate AFCWallBase actors. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Room|Walls")
+	bool bUseInstancedWalls = true;
+
+	/** Replicated doorway opening widths [X=North, Y=South, Z=East, W=West] in cm (InitialOnly) for deterministic client/server ISM wall generation. */
+	UPROPERTY(Replicated)
+	FVector4f DirectionOpeningWidths = FVector4f(300.0f, 300.0f, 300.0f, 300.0f);
+
 	/** Server-authoritative assigned door classes [0: North, 1: South, 2: East, 3: West]. Transient, not replicated. */
 	UPROPERTY(Transient)
 	TArray<TSubclassOf<AFCDoorBase>> DirectionDoorClasses;
@@ -309,8 +353,15 @@ protected:
 
 private:
 	void ApplyTriggerBoundaryInset();
+	void RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask);
+	void UpdateRoomPropSimulation();
+	float GetOpeningWidthForDirection(uint8 DirectionBit) const;
 
 	TArray<TWeakObjectPtr<APawn>> ActiveMonsters;
 	TArray<TWeakObjectPtr<AFCMobSpawnerBase>> ActiveSpawnersRemaining;
+	TArray<TWeakObjectPtr<AFCFloorHazardZone>> ChildHazardZones;
+	TSet<TWeakObjectPtr<APawn>> OccupyingPlayers;
 	bool bTriggerInsetApplied = false;
+	bool bIsVisuallyActive = true;
+	bool bCeilingHiddenForTopDown = false;
 };

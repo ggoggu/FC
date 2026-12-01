@@ -21,6 +21,10 @@
 
 AFCPlayerCharacter::AFCPlayerCharacter()
 {
+	// Enable tick capability only while actively aiming a projectile card (zero idle overhead)
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+
 	// Don't rotate when the controller rotates. Let that just affect the camera.
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
@@ -195,9 +199,11 @@ void AFCPlayerCharacter::Move(const FInputActionValue& Value)
 
 	if (Controller != nullptr)
 	{
-		// Find forward direction based on Controller Yaw
-		const FRotator Rotation = Controller->GetControlRotation();
-		const FRotator YawRotation(0.f, Rotation.Yaw, 0.f);
+		// In fixed Top-Down mode, move relative to world axes matching the fixed camera orientation (Yaw = 0)
+		const bool bTopDown = CameraModeComponent && CameraModeComponent->IsTopDown();
+		const FRotator YawRotation = bTopDown
+			? FRotator::ZeroRotator
+			: FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f);
 
 		const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 		const FVector RightDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
@@ -210,6 +216,11 @@ void AFCPlayerCharacter::Move(const FInputActionValue& Value)
 
 void AFCPlayerCharacter::Look(const FInputActionValue& Value)
 {
+	if (CameraModeComponent && CameraModeComponent->IsTopDown())
+	{
+		return;
+	}
+
 	const FVector2D LookAxisVector = Value.Get<FVector2D>();
 
 	if (Controller != nullptr)
@@ -280,12 +291,14 @@ void AFCPlayerCharacter::PossessedBy(AController* NewController)
 
 void AFCPlayerCharacter::UnPossessed()
 {
+	StopCardAiming();
 	StopHealthDrain();
 	Super::UnPossessed();
 }
 
 void AFCPlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	StopCardAiming();
 	StopHealthDrain();
 	Super::EndPlay(EndPlayReason);
 }
@@ -307,9 +320,156 @@ void AFCPlayerCharacter::InitAbilityActorInfo()
 
 void AFCPlayerCharacter::Die(AActor* Killer)
 {
+	StopCardAiming();
 	Super::Die(Killer);
 
 	StopHealthDrain();
+}
+
+void AFCPlayerCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (!bIsAimingProjectileCard || bIsDead)
+	{
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	if (bUseControllerRotationYaw)
+	{
+		return;
+	}
+
+	const FRotator CurrentRot = GetActorRotation();
+	const FRotator DesiredRot(0.0f, CardAimTargetYaw, 0.0f);
+	const FRotator NewRot = FMath::RInterpTo(CurrentRot, DesiredRot, DeltaTime, CardAimRotationInterpSpeed);
+	SetActorRotation(FRotator(0.0f, NewRot.Yaw, 0.0f));
+}
+
+void AFCPlayerCharacter::StartCardAiming(float InitialTargetYaw)
+{
+	if (bIsDead || !FMath::IsFinite(InitialTargetYaw))
+	{
+		return;
+	}
+
+	const float NormalizedYaw = FRotator::NormalizeAxis(InitialTargetYaw);
+	ApplyCardAimingState(true, NormalizedYaw);
+
+	if (!HasAuthority() && IsLocallyControlled())
+	{
+		LastSentCardAimYaw = NormalizedYaw;
+		if (const UWorld* World = GetWorld())
+		{
+			LastCardAimYawRpcTime = World->GetTimeSeconds();
+		}
+		Server_SetCardAiming(true, NormalizedYaw);
+	}
+}
+
+void AFCPlayerCharacter::UpdateCardAimYaw(float NewTargetYaw)
+{
+	if (!bIsAimingProjectileCard || bIsDead || !FMath::IsFinite(NewTargetYaw))
+	{
+		return;
+	}
+
+	const float NormalizedYaw = FRotator::NormalizeAxis(NewTargetYaw);
+	CardAimTargetYaw = NormalizedYaw;
+
+	if (!HasAuthority() && IsLocallyControlled())
+	{
+		const UWorld* World = GetWorld();
+		const double Now = World ? World->GetTimeSeconds() : 0.0;
+		const float DeltaYaw = FMath::Abs(FMath::FindDeltaAngleDegrees(LastSentCardAimYaw, NormalizedYaw));
+		if (DeltaYaw >= CardAimRpcMinAngleDelta && (Now - LastCardAimYawRpcTime) >= CardAimRpcInterval)
+		{
+			LastSentCardAimYaw = NormalizedYaw;
+			LastCardAimYawRpcTime = Now;
+			Server_UpdateCardAimYaw(NormalizedYaw);
+		}
+	}
+}
+
+void AFCPlayerCharacter::StopCardAiming()
+{
+	const bool bWasAiming = bIsAimingProjectileCard;
+	ApplyCardAimingState(false, CardAimTargetYaw);
+
+	if (bWasAiming && !HasAuthority() && IsLocallyControlled())
+	{
+		Server_SetCardAiming(false, CardAimTargetYaw);
+	}
+}
+
+void AFCPlayerCharacter::ApplyCardAimingState(bool bInAiming, float InTargetYaw)
+{
+	bIsAimingProjectileCard = bInAiming && !bIsDead;
+
+	if (bIsAimingProjectileCard)
+	{
+		CardAimTargetYaw = FRotator::NormalizeAxis(InTargetYaw);
+		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			if (!bUseControllerRotationYaw)
+			{
+				MoveComp->bOrientRotationToMovement = false;
+			}
+		}
+		SetActorTickEnabled(true);
+	}
+	else
+	{
+		SetActorTickEnabled(false);
+		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			bool bDesiredOrientToMovement = !bUseControllerRotationYaw;
+			if (CameraModeComponent)
+			{
+				if (const UFCCameraModeDataAsset* EffectiveMode = CameraModeComponent->GetEffectiveCameraMode())
+				{
+					bDesiredOrientToMovement = EffectiveMode->bOrientRotationToMovement;
+				}
+			}
+			MoveComp->bOrientRotationToMovement = bDesiredOrientToMovement;
+		}
+	}
+}
+
+bool AFCPlayerCharacter::Server_SetCardAiming_Validate(bool bInAiming, float InTargetYaw)
+{
+	return FMath::IsFinite(InTargetYaw);
+}
+
+void AFCPlayerCharacter::Server_SetCardAiming_Implementation(bool bInAiming, float InTargetYaw)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (bInAiming && bIsDead)
+	{
+		return;
+	}
+
+	ApplyCardAimingState(bInAiming, InTargetYaw);
+}
+
+bool AFCPlayerCharacter::Server_UpdateCardAimYaw_Validate(float InTargetYaw)
+{
+	return FMath::IsFinite(InTargetYaw);
+}
+
+void AFCPlayerCharacter::Server_UpdateCardAimYaw_Implementation(float InTargetYaw)
+{
+	if (!HasAuthority() || bIsDead || !bIsAimingProjectileCard)
+	{
+		return;
+	}
+
+	CardAimTargetYaw = FRotator::NormalizeAxis(InTargetYaw);
 }
 
 void AFCPlayerCharacter::StartHealthDrain()

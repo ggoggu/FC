@@ -15,6 +15,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/ArrowComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Character/FCCharacterBase.h"
 #include "AIController.h"
 
@@ -116,14 +117,14 @@ FTransform UFCGA_SpawnProjectile::GetLaunchTransform(const FGameplayAbilityActor
 		}
 	}
 
-	if (!TargetActor)
+	const APawn* AvatarPawn = Cast<APawn>(Avatar);
+	const bool bIsAIControlled = AvatarPawn && Cast<AAIController>(AvatarPawn->GetController()) != nullptr;
+
+	if (!TargetActor && bIsAIControlled)
 	{
-		if (const APawn* Pawn = Cast<APawn>(Avatar))
+		if (const AAIController* AIC = Cast<AAIController>(AvatarPawn->GetController()))
 		{
-			if (const AAIController* AIC = Cast<AAIController>(Pawn->GetController()))
-			{
-				TargetActor = AIC->GetFocusActor();
-			}
+			TargetActor = AIC->GetFocusActor();
 		}
 	}
 
@@ -140,19 +141,66 @@ FTransform UFCGA_SpawnProjectile::GetLaunchTransform(const FGameplayAbilityActor
 	}
 	else if (!TargetAimLocation.IsZero())
 	{
-		TargetAimLocation.Z = SpawnLocation.Z;
+		if (bIsAIControlled)
+		{
+			TargetAimLocation.Z = SpawnLocation.Z;
+		}
+		else
+		{
+			// Convert ground/ramp impact height to caster-muzzle equivalent Z so flat ground fires horizontally
+			// while elevated slopes/ramps receive accurate vertical pitch compensation
+			float HalfHeight = 90.0f;
+			if (const ACharacter* Character = Cast<ACharacter>(Avatar))
+			{
+				if (const UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+				{
+					HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+				}
+			}
+			const float CasterGroundZ = Avatar->GetActorLocation().Z - HalfHeight;
+			TargetAimLocation.Z = SpawnLocation.Z + (TargetAimLocation.Z - CasterGroundZ);
+		}
 	}
 
 	if (!TargetAimLocation.IsZero())
 	{
-		const FVector AimDirection = (TargetAimLocation - SpawnLocation).GetSafeNormal();
-		if (!AimDirection.IsNearlyZero())
+		if (bIsAIControlled)
 		{
-			FRotator AimRotator = AimDirection.Rotation();
-			AimRotator.Pitch = FMath::ClampAngle(AimRotator.Pitch, -35.0f, 35.0f);
-			AimRotator.Roll = 0.0f;
-			SpawnRotation = AimRotator;
+			const FVector AimDirection = (TargetAimLocation - SpawnLocation).GetSafeNormal();
+			if (!AimDirection.IsNearlyZero())
+			{
+				FRotator AimRotator = AimDirection.Rotation();
+				AimRotator.Pitch = FMath::ClampAngle(AimRotator.Pitch, -35.0f, 35.0f);
+				AimRotator.Roll = 0.0f;
+				SpawnRotation = AimRotator;
+			}
 		}
+		else
+		{
+			// Player projectile cards launch strictly along current character facing Yaw (no snap rotation)
+			// while compensating vertical elevation (Pitch) for targets/slopes within the forward cone
+			SpawnRotation.Pitch = 0.0f;
+			SpawnRotation.Roll = 0.0f;
+
+			const FVector ToTarget = TargetAimLocation - SpawnLocation;
+			const FVector Forward2D = ForwardVector.GetSafeNormal2D();
+			const FVector ToTarget2D = ToTarget.GetSafeNormal2D();
+			const float HorizontalDist = ToTarget.Size2D();
+			if (!Forward2D.IsNearlyZero() && !ToTarget2D.IsNearlyZero() && HorizontalDist > 10.0f)
+			{
+				const float ForwardDot = FVector::DotProduct(Forward2D, ToTarget2D);
+				if (ForwardDot >= 0.7071f)
+				{
+					const float PitchDeg = FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Z, HorizontalDist));
+					SpawnRotation.Pitch = FMath::Clamp(PitchDeg, -35.0f, 35.0f);
+				}
+			}
+		}
+	}
+	else if (!bIsAIControlled)
+	{
+		SpawnRotation.Pitch = 0.0f;
+		SpawnRotation.Roll = 0.0f;
 	}
 
 	return FTransform(SpawnRotation, SpawnLocation);
@@ -190,6 +238,7 @@ void UFCGA_SpawnProjectile::ActivateAbility(
 	}
 
 	// Check SourceObject from CardDataAsset or directly passed UFCProjectileDataAsset
+	const UFCCardDataAsset* ResolvedCardAsset = nullptr;
 	if (!ExplicitClassOverride && ActorInfo && ActorInfo->AbilitySystemComponent.IsValid())
 	{
 		if (const FGameplayAbilitySpec* Spec = ActorInfo->AbilitySystemComponent->FindAbilitySpecFromHandle(Handle))
@@ -200,6 +249,7 @@ void UFCGA_SpawnProjectile::ActivateAbility(
 			}
 			else if (const UFCCardDataAsset* CardAsset = Cast<UFCCardDataAsset>(Spec->SourceObject.Get()))
 			{
+				ResolvedCardAsset = CardAsset;
 				if (UFCProjectileDataAsset* CardProjAsset = CardAsset->GameplayData.GetProjectileDataAsset())
 				{
 					EffectiveDataAsset = CardProjAsset;
@@ -208,24 +258,22 @@ void UFCGA_SpawnProjectile::ActivateAbility(
 		}
 	}
 
-	if (!ExplicitClassOverride && !EffectiveDataAsset && TriggerEventData)
+	if (!ExplicitClassOverride && !ResolvedCardAsset && TriggerEventData)
 	{
-		EffectiveDataAsset = [&]() -> const UFCProjectileDataAsset*
+		const FFCCardAbilityTargetData* CardTargetData = FFCCardAbilityTargetData::ExtractFromHandle(TriggerEventData->TargetData);
+		if (CardTargetData && !CardTargetData->CardId.IsNone())
 		{
-			const FFCCardAbilityTargetData* CardTargetData = FFCCardAbilityTargetData::ExtractFromHandle(TriggerEventData->TargetData);
-			if (!CardTargetData || CardTargetData->CardId.IsNone())
-			{
-				return nullptr;
-			}
-
 			const UObject* WorldContextObj = (ActorInfo && ActorInfo->AvatarActor.IsValid())
 				? static_cast<const UObject*>(ActorInfo->AvatarActor.Get())
 				: static_cast<const UObject*>(this);
 
 			const UFCCardSubsystem* CardSubsystem = UFCCardSubsystem::GetCardSubsystem(WorldContextObj);
-			const UFCCardDataAsset* CardAsset = CardSubsystem ? CardSubsystem->GetCardDataAsset(CardTargetData->CardId) : nullptr;
-			return CardAsset ? CardAsset->GameplayData.GetProjectileDataAsset() : nullptr;
-		}();
+			ResolvedCardAsset = CardSubsystem ? CardSubsystem->GetCardDataAsset(CardTargetData->CardId) : nullptr;
+			if (!EffectiveDataAsset && ResolvedCardAsset)
+			{
+				EffectiveDataAsset = ResolvedCardAsset->GameplayData.GetProjectileDataAsset();
+			}
+		}
 	}
 
 	// 2. Synchronize flight & presentation parameters from DataAsset
@@ -243,7 +291,10 @@ void UFCGA_SpawnProjectile::ActivateAbility(
 		EffectiveLaunchSpeed = EffectiveDataAsset->LaunchSpeed;
 		EffectiveBaseDamage = EffectiveDataAsset->Damage;
 		EffectiveAttackPowerScale = EffectiveDataAsset->AttackPowerScale;
-		EffectiveElementTags = EffectiveDataAsset->ProjectileElementTags;
+		if (EffectiveDataAsset->ProjectileElementTags.Num() > 0)
+		{
+			EffectiveElementTags = EffectiveDataAsset->ProjectileElementTags;
+		}
 		if (EffectiveDataAsset->SourceClassTag.IsValid())
 		{
 			EffectiveClassTag = EffectiveDataAsset->SourceClassTag;
@@ -261,6 +312,11 @@ void UFCGA_SpawnProjectile::ActivateAbility(
 		{
 			EffectiveCastVFX = LoadedCastVFX;
 		}
+	}
+
+	if (EffectiveElementTags.Num() == 0 && ResolvedCardAsset && ResolvedCardAsset->GameplayData.ElementTags.Num() > 0)
+	{
+		EffectiveElementTags = ResolvedCardAsset->GameplayData.ElementTags;
 	}
 
 	const FTransform LaunchTransform = GetLaunchTransform(ActorInfo, TriggerEventData);

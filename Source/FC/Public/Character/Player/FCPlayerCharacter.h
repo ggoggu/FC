@@ -26,12 +26,38 @@ public:
 	virtual FGameplayTag GetCombatTeamTag() const override { return FCGameplayTags::Combat_Team_Player; }
 
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+	virtual void Tick(float DeltaTime) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void UnPossessed() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnRep_PlayerState() override;
 
 	virtual void Die(AActor* Killer = nullptr) override;
+
+	/** Begins continuously rotating character toward aimed yaw while holding/dragging a projectile card */
+	UFUNCTION(BlueprintCallable, Category = "FC|Player|Combat")
+	void StartCardAiming(float InitialTargetYaw);
+
+	/** Updates target yaw while aiming a projectile card (throttled replication to server) */
+	UFUNCTION(BlueprintCallable, Category = "FC|Player|Combat")
+	void UpdateCardAimYaw(float NewTargetYaw);
+
+	/** Stops card aiming rotation and restores camera mode movement orientation */
+	UFUNCTION(BlueprintCallable, Category = "FC|Player|Combat")
+	void StopCardAiming();
+
+	UFUNCTION(BlueprintPure, Category = "FC|Player|Combat")
+	bool IsAimingProjectileCard() const { return bIsAimingProjectileCard; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Player|Combat")
+	float GetCardAimTargetYaw() const { return CardAimTargetYaw; }
+
+	/** Server RPCs synchronizing card aim state and yaw across listen/dedicated servers */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_SetCardAiming(bool bInAiming, float InTargetYaw);
+
+	UFUNCTION(Server, Unreliable, WithValidation)
+	void Server_UpdateCardAimYaw(float InTargetYaw);
 
 	virtual void Jump() override;
 	virtual void StopJumping() override;
@@ -152,6 +178,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Player|Combat", meta = (ClampMin = "0.0"))
 	float HealOnKillAmount = 5.0f;
 
+	/** Interpolation speed when rotating toward cursor direction while holding a projectile card */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Player|Combat", meta = (ClampMin = "0.1"))
+	float CardAimRotationInterpSpeed = 12.0f;
+
+	/** Minimum interval in seconds between unreliable aim yaw RPC updates to server */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Player|Combat", meta = (ClampMin = "0.01"))
+	float CardAimRpcInterval = 0.05f;
+
+	/** Minimum yaw delta in degrees required before sending an unreliable aim yaw RPC */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Player|Combat", meta = (ClampMin = "0.1"))
+	float CardAimRpcMinAngleDelta = 1.5f;
+
 	/** Timer handle for periodic health drain */
 	FTimerHandle HealthDrainTimerHandle;
+
+	/** Applies card aiming state locally or on server (toggles tick & bOrientRotationToMovement) */
+	void ApplyCardAimingState(bool bInAiming, float InTargetYaw);
+
+	bool bIsAimingProjectileCard = false;
+	float CardAimTargetYaw = 0.0f;
+	float LastSentCardAimYaw = 0.0f;
+	double LastCardAimYawRpcTime = -1000.0;
 };

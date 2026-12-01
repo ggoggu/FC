@@ -1,6 +1,8 @@
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
+#include "AbilitySystem/Abilities/FCGA_SpawnProjectile.h"
 #include "Card/FCCardDeckComponent.h"
+#include "Card/FCCardExecutionContext.h"
 #include "Card/Policies/FCCardTargetPolicies.h"
 #include "Card/Conditions/FCCardConditions.h"
 #include "Card/Effects/FCCardEffects.h"
@@ -183,6 +185,81 @@ bool FFCCardPipelineTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("Consumed Fire stack must drop to 0"), TargetMob->GetElementComponent()->GetElementTagCount(FCGameplayTags::Element_Fire), 0);
 		TestEqual(TEXT("Succeeded conditional card must apply 1 Water stack"), TargetMob->GetElementComponent()->GetElementTagCount(FCGameplayTags::Element_Water), 1);
+	}
+
+	// =========================================================================
+	// Test 4: Projectile Card Play Does Not Snap Yaw & Compensates Forward Pitch
+	// =========================================================================
+	{
+		struct FTestSpawnProjectileAccessor : public UFCGA_SpawnProjectile
+		{
+			FTransform EvalLaunchTransform(const FGameplayAbilityActorInfo* Info, const FGameplayEventData* EventData) const
+			{
+				return GetLaunchTransform(Info, EventData);
+			}
+		};
+
+		FFCCardTableRow ProjectileCardRow;
+		ProjectileCardRow.GameplayData.CardId = FName("Card_TestNoSnapFireball");
+		ProjectileCardRow.GameplayData.BaseManaCost = 0;
+		ProjectileCardRow.GameplayData.bSpawnsProjectile = true;
+		ProjectileCardRow.GameplayData.TargetPolicy = TInstancedStruct<FFCCardTargetPolicyBase>::Make<FFCCardTargetPolicy_Directional>();
+		CardSubsystem->RegisterCardRow(FName("Card_TestNoSnapFireball"), ProjectileCardRow);
+
+		AFCCharacterBase* CasterChar = NewObject<AFCCharacterBase>();
+		CasterChar->SetActorLocation(FVector(0.0f, 0.0f, 100.0f));
+		CasterChar->SetActorRotation(FRotator(0.0f, 0.0f, 0.0f));
+		UFCCardDeckComponent* DeckComp = NewObject<UFCCardDeckComponent>(CasterChar);
+		DeckComp->AddCardToDeck(FName("Card_TestNoSnapFireball"), EFCCardZone::Hand);
+
+		// Play projectile card aimed 90 degrees to the side -> Server_PlayCard must NOT snap caster yaw
+		FFCCardTargetInfo SideTarget;
+		SideTarget.TargetLocation = FVector(0.0f, 1000.0f, 100.0f);
+		if (TestTrue(TEXT("Hand must contain projectile card"), DeckComp->GetHandContainer().Items.Num() > 0))
+		{
+			DeckComp->Server_PlayCard(DeckComp->GetHandContainer().Items[0].CardGuid, SideTarget);
+		}
+		TestNearlyEqual(TEXT("Projectile card play must NOT snap caster yaw toward side target"),
+			static_cast<float>(CasterChar->GetActorRotation().Yaw), 0.0f, 0.5f);
+
+		// Verify GetLaunchTransform keeps caster Yaw and only compensates Pitch when target is ahead
+		UFCGA_SpawnProjectile* ProjAbility = NewObject<UFCGA_SpawnProjectile>();
+		const FTestSpawnProjectileAccessor* Accessor = static_cast<const FTestSpawnProjectileAccessor*>(ProjAbility);
+		FGameplayAbilityActorInfo ActorInfo;
+		ActorInfo.AvatarActor = CasterChar;
+		ActorInfo.OwnerActor = CasterChar;
+
+		// Case A: Side target (+Y) while facing +X -> Yaw stays 0, Pitch stays 0
+		{
+			FGameplayEventData EventData;
+			FFCCardAbilityTargetData* SideData = new FFCCardAbilityTargetData();
+			SideData->AimLocation = FVector(0.0f, 1000.0f, 500.0f);
+			EventData.TargetData.Add(SideData);
+
+			const FTransform LaunchXform = Accessor->EvalLaunchTransform(&ActorInfo, &EventData);
+			TestNearlyEqual(TEXT("Player launch Yaw must stay at character facing (0 deg)"),
+				static_cast<float>(LaunchXform.Rotator().Yaw), 0.0f, 0.5f);
+			TestNearlyEqual(TEXT("Player launch Pitch must stay 0 for off-axis side target"),
+				static_cast<float>(LaunchXform.Rotator().Pitch), 0.0f, 0.5f);
+		}
+
+		// Case B: Elevated target actor straight ahead (+X, higher Z) -> Yaw stays 0, Pitch tilts up (> 5 deg)
+		{
+			AFCMobCharacter* HighMob = NewObject<AFCMobCharacter>();
+			HighMob->SetActorLocation(FVector(1000.0f, 0.0f, 450.0f));
+
+			FGameplayEventData EventData;
+			FFCCardAbilityTargetData* HighData = new FFCCardAbilityTargetData();
+			HighData->VerifiedTargets.Add(HighMob);
+			HighData->AimLocation = HighMob->GetActorLocation();
+			EventData.TargetData.Add(HighData);
+
+			const FTransform LaunchXform = Accessor->EvalLaunchTransform(&ActorInfo, &EventData);
+			TestNearlyEqual(TEXT("Player launch Yaw must stay at character facing for elevated target"),
+				static_cast<float>(LaunchXform.Rotator().Yaw), 0.0f, 0.5f);
+			TestTrue(TEXT("Player launch Pitch must compensate upward for elevated forward target"),
+				LaunchXform.Rotator().Pitch > 5.0f && LaunchXform.Rotator().Pitch <= 35.0f);
+		}
 
 		CardSubsystem->Deinitialize();
 	}

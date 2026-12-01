@@ -13,6 +13,7 @@
 #include "Gameplay/FCChestActor.h"
 #include "Character/Player/FCPlayerCharacter.h"
 #include "Components/WidgetComponent.h"
+#include "UI/View/FCElementOverheadWidget.h"
 #include "Engine/World.h"
 
 AFCMobCharacter::AFCMobCharacter()
@@ -107,7 +108,7 @@ AFCMobCharacter::AFCMobCharacter()
 	// Overhead Widget Component for health/name/elemental stacks
 	OverheadWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("OverheadWidgetComponent"));
 	OverheadWidgetComponent->SetupAttachment(RootComponent);
-	OverheadWidgetComponent->SetRelativeLocation(FVector(0.0f, 0.0f, 110.0f));
+	OverheadWidgetComponent->SetRelativeLocation(FVector(0.0f, 0.0f, 120.0f));
 	OverheadWidgetComponent->SetWidgetSpace(EWidgetSpace::Screen);
 	OverheadWidgetComponent->SetDrawAtDesiredSize(true);
 }
@@ -123,6 +124,18 @@ void AFCMobCharacter::BeginPlay()
 		{
 			AttributeSet->SetMaxHealth(InitialMaxHealth);
 			AttributeSet->SetHealth(InitialMaxHealth);
+		}
+	}
+
+	if (GetNetMode() != NM_DedicatedServer && OverheadWidgetComponent)
+	{
+		if (OverheadWidgetComponent->GetWidgetClass())
+		{
+			OverheadWidgetComponent->InitWidget();
+		}
+		if (UFCElementOverheadWidget* OverheadWidget = Cast<UFCElementOverheadWidget>(OverheadWidgetComponent->GetUserWidgetObject()))
+		{
+			OverheadWidget->InitializeForActor(this);
 		}
 	}
 }

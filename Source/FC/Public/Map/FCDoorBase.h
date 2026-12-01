@@ -7,6 +7,7 @@
 class UBoxComponent;
 class UStaticMeshComponent;
 class USoundBase;
+class AFCRoomBase;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnFCDoorLockChanged, bool, bIsLocked);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnFCDoorOpenChanged, bool, bIsOpen);
@@ -61,7 +62,25 @@ public:
 
 	UStaticMeshComponent* GetDoorMeshComponent() const { return DoorMesh; }
 	UStaticMeshComponent* GetPassageFloorMeshComponent() const { return PassageFloorMesh; }
+	UStaticMeshComponent* GetOcclusionCurtainMeshComponent() const { return OcclusionCurtainMesh; }
 	UBoxComponent* GetInteractionTrigger() const { return InteractionTrigger; }
+
+	/** Registers the two rooms bridged by this shared doorway (Server authoritative, InitialOnly replicated). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Door")
+	void SetConnectedRooms(AFCRoomBase* InRoomA, AFCRoomBase* InRoomB);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Door")
+	AFCRoomBase* GetConnectedRoomA() const { return ConnectedRoomA; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Door")
+	AFCRoomBase* GetConnectedRoomB() const { return ConnectedRoomB; }
+
+	/** Client-side presentation toggle for the doorway occlusion curtain preventing void peeking into hidden rooms. */
+	UFUNCTION(BlueprintCallable, Category = "FC|Door|Cosmetic")
+	void SetOcclusionCurtainActive(bool bActive);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Door|Cosmetic")
+	bool IsOcclusionCurtainActive() const { return bOcclusionCurtainActive; }
 
 public:
 	UPROPERTY(BlueprintAssignable, Category = "FC|Door|Events")
@@ -73,6 +92,15 @@ public:
 protected:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	UFUNCTION()
+	void OnInteractionTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	void OnInteractionTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
 	// Cosmetic Blueprint overrides for door opening/closing animation & sound
 	UFUNCTION(BlueprintNativeEvent, Category = "FC|Door|Cosmetic")
@@ -89,6 +117,9 @@ protected:
 
 	UFUNCTION()
 	virtual void OnRep_DoorWidth();
+
+	UFUNCTION()
+	virtual void OnRep_ConnectedRooms();
 
 	/** Lateral opening width of the door passage (local Y axis) in cm. Defaults to 300 cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Door|Config", ReplicatedUsing = OnRep_DoorWidth, BlueprintSetter = SetDoorWidth, meta = (ClampMin = "50.0"))
@@ -124,6 +155,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
 	TObjectPtr<UStaticMeshComponent> PassageFloorMesh;
 
+	/** Non-colliding visual curtain obscuring open doorways that lead into a currently hidden room. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
+	TObjectPtr<UStaticMeshComponent> OcclusionCurtainMesh;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
 	TObjectPtr<UBoxComponent> InteractionTrigger;
 
@@ -143,6 +178,15 @@ private:
 
 	UPROPERTY(BlueprintReadOnly, Category = "FC|Door", ReplicatedUsing = OnRep_IsOpen, meta = (AllowPrivateAccess = "true"))
 	bool bIsOpen = true;
+
+	UPROPERTY(ReplicatedUsing = OnRep_ConnectedRooms)
+	TObjectPtr<AFCRoomBase> ConnectedRoomA = nullptr;
+
+	UPROPERTY(ReplicatedUsing = OnRep_ConnectedRooms)
+	TObjectPtr<AFCRoomBase> ConnectedRoomB = nullptr;
+
+	/** Local client presentation state for doorway occlusion curtain. */
+	bool bOcclusionCurtainActive = false;
 
 	/** Server-authoritative set of actors (rooms) currently holding a combat lock on this shared door. */
 	TSet<TWeakObjectPtr<AActor>> ActiveLockSources;

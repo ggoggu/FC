@@ -74,4 +74,24 @@ public:
 	/** Time in seconds taken to blend smoothly into this camera mode */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|Transition", meta = (ClampMin = "0.0"))
 	float BlendTime = 0.3f;
+
+	/** If true, fixes camera above the current room center, hides room ceiling, and masks outside room bounds */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown")
+	bool bRoomBoundedTopDown = false;
+
+	/** Camera pitch angle in degrees for room-bounded top-down mode (-90 = straight down) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown", meta = (EditCondition = "bRoomBoundedTopDown", ClampMin = "-90.0", ClampMax = "-15.0"))
+	float TopDownPitch = -90.0f;
+
+	/** Inner margin (cm) subtracted from room half-extents when clamping top-down view bounds */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown", meta = (EditCondition = "bRoomBoundedTopDown", ClampMin = "0.0"))
+	float TopDownRoomMargin = 50.0f;
+
+	/** Interpolation speed when transitioning top-down camera between rooms */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown", meta = (EditCondition = "bRoomBoundedTopDown", ClampMin = "0.5"))
+	float TopDownRoomTransitionSpeed = 8.0f;
+
+	/** Optional material override for the outer-room mask planes in top-down mode (defaults to solid black) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown", meta = (EditCondition = "bRoomBoundedTopDown"))
+	TObjectPtr<UMaterialInterface> TopDownOuterMaskMaterial = nullptr;
 };

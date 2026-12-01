@@ -26,12 +26,62 @@ UFCHandWidget::UFCHandWidget(const FObjectInitializer& ObjectInitializer)
 
 void UFCHandWidget::NativeDestruct()
 {
+	if (AFCPlayerController* FCPC = Cast<AFCPlayerController>(GetOwningPlayer()))
+	{
+		FCPC->EndCardAiming();
+	}
+
 	if (HandViewModel)
 	{
 		HandViewModel->OnCardsUpdated.RemoveAll(this);
 	}
 
 	Super::NativeDestruct();
+}
+
+void UFCHandWidget::SyncControllerCardAiming() const
+{
+	const UFCCardWidget* ActiveCard = HeldCardWidget.IsValid() ? HeldCardWidget.Get() : DraggedCardWidget.Get();
+	const UFCCardDataAsset* ActiveProjectileAsset = nullptr;
+
+	if (ActiveCard)
+	{
+		if (const UFCCardViewModel* CardVM = ActiveCard->GetCardViewModel())
+		{
+			if (const UFCCardSubsystem* Subsystem = UFCCardSubsystem::GetCardSubsystem(this))
+			{
+				if (const UFCCardDataAsset* CardAsset = Subsystem->GetCardDataAsset(CardVM->CardId))
+				{
+					if (CardAsset->GameplayData.SpawnsProjectile())
+					{
+						ActiveProjectileAsset = CardAsset;
+					}
+				}
+			}
+		}
+	}
+
+	// Hide only the actively held/dragged projectile card immediately while keeping all other cards opaque
+	for (UFCCardWidget* CardWidget : ActiveCardWidgets)
+	{
+		if (CardWidget)
+		{
+			const bool bShouldHideForAim = (ActiveProjectileAsset != nullptr) && (CardWidget == ActiveCard);
+			CardWidget->SetAimingVisualState(bShouldHideForAim, bShouldHideForAim);
+		}
+	}
+
+	if (AFCPlayerController* FCPC = Cast<AFCPlayerController>(GetOwningPlayer()))
+	{
+		if (ActiveProjectileAsset)
+		{
+			FCPC->BeginCardAiming(ActiveProjectileAsset);
+		}
+		else
+		{
+			FCPC->EndCardAiming();
+		}
+	}
 }
 
 void UFCHandWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -100,11 +150,12 @@ void UFCHandWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		}
 	}
 
-	if (bEnableInterp)
+	for (UFCCardWidget* CardWidget : ActiveCardWidgets)
 	{
-		for (UFCCardWidget* CardWidget : ActiveCardWidgets)
+		if (CardWidget)
 		{
-			if (CardWidget && !CardWidget->IsDragging() && !CardWidget->IsHeldByHotKey() && CardWidget != HeldCardWidget.Get())
+			CardWidget->UpdateCardOpacity(InDeltaTime);
+			if (bEnableInterp && !CardWidget->IsDragging() && !CardWidget->IsHeldByHotKey() && CardWidget != HeldCardWidget.Get())
 			{
 				CardWidget->UpdateCardTransform(InDeltaTime, LayoutInterpSpeed);
 			}
@@ -232,6 +283,16 @@ void UFCHandWidget::HandleCardDragStarted(UFCCardWidget* DraggedCard)
 		return;
 	}
 
+	if (HeldCardWidget.IsValid())
+	{
+		HeldCardWidget->SetIsHeldByHotKey(false);
+		HeldCardWidget = nullptr;
+		if (HandViewModel)
+		{
+			HandViewModel->ClearHeldCard();
+		}
+	}
+
 	DraggedCardWidget = DraggedCard;
 
 	if (UFCCardViewModel* CardVM = DraggedCard->GetCardViewModel())
@@ -243,6 +304,7 @@ void UFCHandWidget::HandleCardDragStarted(UFCCardWidget* DraggedCard)
 	}
 
 	OnHandCardDragStarted.Broadcast(DraggedCard);
+	SyncControllerCardAiming();
 }
 
 void UFCHandWidget::HandleCardDragged(UFCCardWidget* DraggedCard, const FVector2D& DragTranslation)
@@ -279,6 +341,7 @@ void UFCHandWidget::HandleCardDragEnded(UFCCardWidget* DraggedCard, bool bWasDra
 
 	// Return card smoothly back into fan hand layout if not consumed
 	UpdateFanLayout(false);
+	SyncControllerCardAiming();
 }
 
 void UFCHandWidget::PlayCardFromHand(UFCCardWidget* CardWidget)
@@ -296,6 +359,7 @@ void UFCHandWidget::PlayCardFromHand(UFCCardWidget* CardWidget)
 		{
 			HandViewModel->ClearHeldCard();
 		}
+		SyncControllerCardAiming();
 	}
 
 	UFCCardViewModel* CardVM = CardWidget->GetCardViewModel();
@@ -376,6 +440,14 @@ bool UFCHandWidget::SelectAndHoldCardByIndex(int32 Index)
 		return true;
 	}
 
+	// Cancel any active drag so hotkey aiming and drag aiming never conflict
+	if (DraggedCardWidget.IsValid())
+	{
+		UFCCardWidget* ActiveDragCard = DraggedCardWidget.Get();
+		DraggedCardWidget = nullptr;
+		ActiveDragCard->CancelDrag();
+	}
+
 	// Update ViewModel SSOT
 	if (HandViewModel)
 	{
@@ -392,6 +464,7 @@ bool UFCHandWidget::SelectAndHoldCardByIndex(int32 Index)
 	TargetCard->SetIsHeldByHotKey(true);
 
 	UpdateFanLayout(false);
+	SyncControllerCardAiming();
 	OnHandCardSelected.Broadcast(TargetCard);
 	return true;
 }
@@ -447,6 +520,7 @@ void UFCHandWidget::ClearHeldCard()
 	}
 
 	UpdateFanLayout(false);
+	SyncControllerCardAiming();
 }
 
 bool UFCHandWidget::PlayHeldCard()
@@ -595,12 +669,14 @@ void UFCHandWidget::RefreshCardWidgets(UPanelWidget* TargetPanel)
 	{
 		if (UFCCardWidget* InactiveWidget = CardWidgetPool[Index])
 		{
+			InactiveWidget->SetAimingVisualState(false, true);
 			InactiveWidget->SetVisibility(ESlateVisibility::Collapsed);
 			InactiveWidget->SetCardViewModel(nullptr);
 		}
 	}
 
 	UpdateFanLayout(true);
+	SyncControllerCardAiming();
 }
 
 void UFCHandWidget::CalculateFanTransformForIndex(

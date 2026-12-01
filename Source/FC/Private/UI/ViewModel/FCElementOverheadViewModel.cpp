@@ -57,6 +57,10 @@ void UFCElementOverheadViewModel::RefreshFromComponent()
 
 void UFCElementOverheadViewModel::HandleStacksChanged(const TArray<FGameplayTag>& InStacks)
 {
+	if (BoundElementComponent.IsValid())
+	{
+		SetMaxStacks(BoundElementComponent->GetMaxTotalStacks());
+	}
 	UpdateFromStacks(InStacks);
 }
 

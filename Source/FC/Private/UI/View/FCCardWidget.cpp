@@ -71,6 +71,8 @@ void UFCCardWidget::SetCardViewModel(UFCCardViewModel* InViewModel)
 		bIsHeldByHotKey = false;
 	}
 
+	SetAimingVisualState(false, true);
+
 	OnCardViewModelAssigned(InViewModel);
 }
 
@@ -135,13 +137,72 @@ void UFCCardWidget::SetIsHeldByHotKey(bool bInHeld)
 	}
 }
 
+void UFCCardWidget::SetAimingVisualState(bool bInIsAiming, bool bImmediate)
+{
+	const bool bStateChanged = (bIsAimingVisual != bInIsAiming);
+	bIsAimingVisual = bInIsAiming;
+	TargetCardOpacity = bIsAimingVisual ? FMath::Clamp(AimingRenderOpacity, 0.0f, 1.0f) : 1.0f;
+
+	if (bImmediate || OpacityInterpSpeed <= 0.0f)
+	{
+		CurrentCardOpacity = TargetCardOpacity;
+		SetRenderOpacity(CurrentCardOpacity);
+	}
+
+	if (bStateChanged)
+	{
+		OnCardAimingStateChanged(bIsAimingVisual);
+	}
+}
+
+void UFCCardWidget::UpdateCardOpacity(float DeltaTime)
+{
+	if (FMath::IsNearlyEqual(CurrentCardOpacity, TargetCardOpacity, 0.005f))
+	{
+		if (CurrentCardOpacity != TargetCardOpacity)
+		{
+			CurrentCardOpacity = TargetCardOpacity;
+			SetRenderOpacity(CurrentCardOpacity);
+		}
+		return;
+	}
+
+	if (OpacityInterpSpeed <= 0.0f || DeltaTime <= 0.0f)
+	{
+		CurrentCardOpacity = TargetCardOpacity;
+	}
+	else
+	{
+		CurrentCardOpacity = FMath::FInterpTo(CurrentCardOpacity, TargetCardOpacity, DeltaTime, OpacityInterpSpeed);
+	}
+
+	SetRenderOpacity(CurrentCardOpacity);
+}
+
+void UFCCardWidget::CancelDrag()
+{
+	if (!bIsDragging)
+	{
+		return;
+	}
+
+	const bool bWasMoved = bHasMovedDuringDrag;
+	bIsDragging = false;
+	bHasMovedDuringDrag = false;
+
+	if (bWasMoved)
+	{
+		OnCardDragEnded.Broadcast(this, false);
+	}
+}
+
 void UFCCardWidget::SetDisplayOnly(bool bInDisplayOnly)
 {
 	bDisplayOnly = bInDisplayOnly;
-	if (bDisplayOnly && bIsDragging)
+	if (bDisplayOnly)
 	{
-		bIsDragging = false;
-		bHasMovedDuringDrag = false;
+		CancelDrag();
+		SetAimingVisualState(false, true);
 	}
 }
 
@@ -264,18 +325,16 @@ FReply UFCCardWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const
 		DragStartScreenPos = InMouseEvent.GetScreenSpacePosition();
 		DragStartCardTranslation = CurrentTranslation;
 
-		// Straighten angle and bring to highest Z-Order while dragging
-		TargetAngle = 0.0f;
-		CurrentAngle = 0.0f;
-		TargetZOrder = 1000;
-		ApplyCurrentTransform();
-
-		OnCardDragStarted.Broadcast(this);
-
 		return FReply::Handled().CaptureMouse(TakeWidget());
 	}
 	else if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
 	{
+		if (bIsDragging)
+		{
+			CancelDrag();
+			return FReply::Handled().ReleaseMouseCapture();
+		}
+
 		if (bIsHeldByHotKey)
 		{
 			if (APlayerController* PC = GetOwningPlayer())
@@ -309,9 +368,19 @@ FReply UFCCardWidget::NativeOnMouseMove(const FGeometry& InGeometry, const FPoin
 	{
 		const FVector2D CurrentScreenPos = InMouseEvent.GetScreenSpacePosition();
 		const float DragDistance = FVector2D::Distance(CurrentScreenPos, DragStartScreenPos);
-		if (DragDistance > 3.0f)
+		if (!bHasMovedDuringDrag)
 		{
+			if (DragDistance <= 3.0f)
+			{
+				return FReply::Handled();
+			}
+
 			bHasMovedDuringDrag = true;
+			TargetAngle = 0.0f;
+			CurrentAngle = 0.0f;
+			TargetZOrder = 1000;
+			ApplyCurrentTransform();
+			OnCardDragStarted.Broadcast(this);
 		}
 
 		const FVector2D StartLocalPos = InGeometry.AbsoluteToLocal(DragStartScreenPos);
@@ -344,10 +413,13 @@ FReply UFCCardWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, const F
 	{
 		bIsDragging = false;
 		const bool bWasDragged = bHasMovedDuringDrag;
+		bHasMovedDuringDrag = false;
 
-		OnCardDragEnded.Broadcast(this, bWasDragged);
-
-		if (!bWasDragged)
+		if (bWasDragged)
+		{
+			OnCardDragEnded.Broadcast(this, true);
+		}
+		else
 		{
 			OnCardClicked.Broadcast(this);
 		}
@@ -362,9 +434,5 @@ void UFCCardWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLos
 {
 	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
 
-	if (bIsDragging)
-	{
-		bIsDragging = false;
-		OnCardDragEnded.Broadcast(this, bHasMovedDuringDrag);
-	}
+	CancelDrag();
 }

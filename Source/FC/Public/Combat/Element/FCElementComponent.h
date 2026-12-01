@@ -145,14 +145,11 @@ public:
 	bool EvaluateElementReactions(AActor* InstigatorActor = nullptr);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Element|Configuration")
-	void SetMaxTotalStacks(int32 InMaxStacks)
-	{
-		if (!GetOwner() || !GetOwner()->HasAuthority())
-		{
-			return;
-		}
-		MaxTotalStacks = FMath::Max(1, InMaxStacks);
-	}
+	void SetMaxTotalStacks(int32 InMaxStacks);
+
+	/** Adjusts MaxTotalStacks by Delta (e.g. +1 from card/relic effect), clamped to >= 1 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Element|Configuration")
+	void ModifyMaxTotalStacks(int32 Delta);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Element|Configuration")
 	void SetOverflowPolicy(EFCElementOverflowPolicy InPolicy)
@@ -164,17 +161,23 @@ public:
 		OverflowPolicy = InPolicy;
 	}
 
-	// Client callbacks from FastArraySerializer
+	// Client callbacks from FastArraySerializer & RepNotify
 	void NotifyStacksChanged();
 	void NotifyStackItemAdded(FGameplayTag InElementTag);
 	void NotifyStackItemRemoved(FGameplayTag InElementTag);
 
 protected:
-	UPROPERTY(BlueprintReadOnly, Replicated, Category = "Element|Replication")
+	UFUNCTION()
+	void OnRep_StackContainer();
+
+	UFUNCTION()
+	void OnRep_MaxTotalStacks();
+
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_StackContainer, Category = "Element|Replication")
 	FFCElementStackContainer StackContainer;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Element|Rules", meta = (ClampMin = "1"))
-	int32 MaxTotalStacks = 7;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_MaxTotalStacks, Category = "Element|Rules", meta = (ClampMin = "1"))
+	int32 MaxTotalStacks = 3;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Element|Rules")
 	EFCElementOverflowPolicy OverflowPolicy = EFCElementOverflowPolicy::FIFO;

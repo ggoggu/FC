@@ -31,15 +31,9 @@ void UFCElementStackItemWidget::SetElement(FGameplayTag InElementTag, int32 InSl
 		Border_Background->SetBrushColor(GetColorForElement(InElementTag, this));
 	}
 
-	if (Text_ElementInitial)
-	{
-		Text_ElementInitial->SetText(FText::FromString(GetShortNameForElement(InElementTag, this)));
-		Text_ElementInitial->SetColorAndOpacity(FSlateColor(FLinearColor::White));
-	}
-
+	UTexture2D* IconTex = nullptr;
 	if (Img_ElementIcon)
 	{
-		UTexture2D* IconTex = nullptr;
 		if (const UFCClassSubsystem* ClassSub = UFCClassSubsystem::GetClassSubsystem(this))
 		{
 			if (const FFCElementDefinitionRow* Row = ClassSub->FindElementRowPtr(InElementTag))
@@ -53,7 +47,7 @@ void UFCElementStackItemWidget::SetElement(FGameplayTag InElementTag, int32 InSl
 
 		if (IconTex)
 		{
-			Img_ElementIcon->SetBrushFromTexture(IconTex);
+			Img_ElementIcon->SetBrushFromTexture(IconTex, false);
 			Img_ElementIcon->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		}
 		else
@@ -61,6 +55,13 @@ void UFCElementStackItemWidget::SetElement(FGameplayTag InElementTag, int32 InSl
 			Img_ElementIcon->SetBrushFromTexture(nullptr);
 			Img_ElementIcon->SetVisibility(ESlateVisibility::Collapsed);
 		}
+	}
+
+	if (Text_ElementInitial)
+	{
+		Text_ElementInitial->SetText(FText::FromString(GetShortNameForElement(InElementTag, this)));
+		Text_ElementInitial->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+		Text_ElementInitial->SetVisibility(IconTex ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	}
 
 	OnElementUpdated(InElementTag, InSlotIndex);

@@ -85,13 +85,16 @@ protected:
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "FC|Element|View")
 	TArray<TObjectPtr<UFCElementStackItemWidget>> PooledStackWidgets;
 
-	/** Maximum number of pre-allocated token slots (default: 7) */
+	/** Initial number of pre-allocated token slots (default: 3; expands dynamically if MaxTotalStacks grows) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "FC|Element|Config", meta = (ClampMin = "1"))
-	int32 MaxPooledSlots = 7;
+	int32 MaxPooledSlots = 3;
 
-	/** Pre-allocates child item widgets up to MaxPooledSlots to eliminate runtime allocations */
+	/** Pre-allocates child item widgets up to MaxPooledSlots */
 	UFUNCTION(BlueprintCallable, Category = "FC|Element|View")
 	virtual void InitializeWidgetPool();
+
+	/** Expands PooledStackWidgets on demand when active/max stack count exceeds current pool size */
+	void EnsureWidgetPoolCapacity(int32 RequiredSlots);
 
 	/** If true, widget collapses when stack count is 0 and becomes visible when stacks > 0 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Element|Config")

@@ -1,7 +1,9 @@
 #include "Map/FCDestructibleWall.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Map/FCRoomVisibilitySubsystem.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraFunctionLibrary.h"
 
@@ -51,6 +53,8 @@ AFCDestructibleWall::AFCDestructibleWall()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -85,6 +89,27 @@ void AFCDestructibleWall::BeginPlay()
 	{
 		OnPlayDestructionCosmetics();
 	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterSecretWall(this);
+		}
+	}
+}
+
+void AFCDestructibleWall::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->UnregisterSecretWall(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void AFCDestructibleWall::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -109,6 +134,7 @@ void AFCDestructibleWall::SetWallDimensions(const FVector& InDimensions, float I
 		return;
 	}
 
+	FlushNetDormancy();
 	WallDimensions = FVector(
 		FMath::Max(0.0f, InDimensions.X),
 		FMath::Max(0.0f, InDimensions.Y),
@@ -169,6 +195,7 @@ bool AFCDestructibleWall::ApplyCombatDamage(float DamageAmount, AActor* DamageCa
 		CurrentHealth = SafeMaxHealth;
 	}
 
+	FlushNetDormancy();
 	CurrentHealth = FMath::Clamp(CurrentHealth - DamageAmount, 0.0f, SafeMaxHealth);
 	if (CurrentHealth <= KINDA_SMALL_NUMBER)
 	{
@@ -205,6 +232,7 @@ void AFCDestructibleWall::ExecuteWallDestruction()
 		return;
 	}
 
+	FlushNetDormancy();
 	CurrentHealth = 0.0f;
 	bIsDestroyed = true;
 
@@ -214,6 +242,13 @@ void AFCDestructibleWall::ExecuteWallDestruction()
 	}
 
 	OnPlayDestructionCosmetics();
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->NotifySecretWallDestroyed(this);
+		}
+	}
 	OnWallDestroyed.Broadcast(this);
 }
 
@@ -252,5 +287,12 @@ void AFCDestructibleWall::OnPlayDestructionCosmetics_Implementation()
 void AFCDestructibleWall::OnRep_IsDestroyed()
 {
 	OnPlayDestructionCosmetics();
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->NotifySecretWallDestroyed(this);
+		}
+	}
 	OnWallDestroyed.Broadcast(this);
 }

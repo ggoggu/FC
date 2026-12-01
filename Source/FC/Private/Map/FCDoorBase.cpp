@@ -2,7 +2,11 @@
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "Map/FCRoomBase.h"
+#include "Map/FCRoomVisibilitySubsystem.h"
 #include "Net/UnrealNetwork.h"
 
 namespace
@@ -51,6 +55,8 @@ AFCDoorBase::AFCDoorBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -66,6 +72,12 @@ AFCDoorBase::AFCDoorBase()
 	PassageFloorMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PassageFloorMesh"));
 	PassageFloorMesh->SetupAttachment(SceneRoot);
 	PassageFloorMesh->SetCollisionProfileName(TEXT("BlockAll"));
+
+	OcclusionCurtainMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OcclusionCurtainMesh"));
+	OcclusionCurtainMesh->SetupAttachment(SceneRoot);
+	OcclusionCurtainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OcclusionCurtainMesh->SetCastShadow(false);
+	OcclusionCurtainMesh->SetVisibility(false);
 
 	InteractionTrigger = CreateDefaultSubobject<UBoxComponent>(TEXT("InteractionTrigger"));
 	InteractionTrigger->SetupAttachment(SceneRoot);
@@ -84,11 +96,79 @@ void AFCDoorBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (OcclusionCurtainMesh && !OcclusionCurtainMesh->GetStaticMesh() && DoorMesh && DoorMesh->GetStaticMesh())
+	{
+		OcclusionCurtainMesh->SetStaticMesh(DoorMesh->GetStaticMesh());
+	}
+
 	UpdateDoorDimensions();
+
+	if (InteractionTrigger)
+	{
+		InteractionTrigger->OnComponentBeginOverlap.AddDynamic(this, &AFCDoorBase::OnInteractionTriggerBeginOverlap);
+		InteractionTrigger->OnComponentEndOverlap.AddDynamic(this, &AFCDoorBase::OnInteractionTriggerEndOverlap);
+	}
 
 	// Initialize visual/collision state based on initial replicated values
 	OnPlayLockEffect(bIsLocked);
 	OnPlayOpenEffect(bIsOpen);
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterDoor(this);
+		}
+	}
+}
+
+void AFCDoorBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->UnregisterDoor(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AFCDoorBase::OnInteractionTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	APawn* OverlappingPawn = Cast<APawn>(OtherActor);
+	if (!UFCRoomVisibilitySubsystem::IsLocalPlayerPawn(OverlappingPawn))
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->NotifyLocalPawnEnteredDoor(this, OverlappingPawn);
+		}
+	}
+}
+
+void AFCDoorBase::OnInteractionTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	APawn* OverlappingPawn = Cast<APawn>(OtherActor);
+	if (!UFCRoomVisibilitySubsystem::IsLocalPlayerPawn(OverlappingPawn))
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->NotifyLocalPawnExitedDoor(this, OverlappingPawn);
+		}
+	}
 }
 
 void AFCDoorBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -99,6 +179,8 @@ void AFCDoorBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME_CONDITION(AFCDoorBase, bIsOpen, COND_None);
 	DOREPLIFETIME_CONDITION(AFCDoorBase, DoorWidth, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFCDoorBase, PassageDepth, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFCDoorBase, ConnectedRoomA, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFCDoorBase, ConnectedRoomB, COND_InitialOnly);
 }
 
 void AFCDoorBase::SetDoorLocked(bool bNewLocked)
@@ -118,6 +200,7 @@ void AFCDoorBase::SetDoorLocked(bool bNewLocked)
 		return;
 	}
 
+	FlushNetDormancy();
 	bIsLocked = bNewLocked;
 
 	if (bIsLocked && bIsOpen)
@@ -194,9 +277,41 @@ void AFCDoorBase::SetDoorOpen(bool bNewOpen)
 		return;
 	}
 
+	FlushNetDormancy();
 	bIsOpen = bNewOpen;
 	OnPlayOpenEffect(bIsOpen);
 	OnDoorOpenChanged.Broadcast(bIsOpen);
+}
+
+void AFCDoorBase::SetConnectedRooms(AFCRoomBase* InRoomA, AFCRoomBase* InRoomB)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	FlushNetDormancy();
+	ConnectedRoomA = InRoomA;
+	ConnectedRoomB = InRoomB;
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterDoor(this);
+		}
+	}
+}
+
+void AFCDoorBase::SetOcclusionCurtainActive(bool bActive)
+{
+	bOcclusionCurtainActive = bActive;
+
+	if (OcclusionCurtainMesh)
+	{
+		const bool bShowCurtain = bOcclusionCurtainActive && bIsOpen && !bIsLocked;
+		OcclusionCurtainMesh->SetVisibility(bShowCurtain);
+	}
 }
 
 void AFCDoorBase::OnPlayLockEffect_Implementation(bool bLocked)
@@ -217,6 +332,8 @@ void AFCDoorBase::OnPlayLockEffect_Implementation(bool bLocked)
 		}
 	}
 
+	SetOcclusionCurtainActive(bOcclusionCurtainActive);
+
 	USoundBase* SoundToPlay = bLocked ? LockSound : UnlockSound;
 	if (SoundToPlay)
 	{
@@ -231,6 +348,8 @@ void AFCDoorBase::OnPlayOpenEffect_Implementation(bool bOpen)
 		DoorMesh->SetCollisionEnabled(bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 		DoorMesh->SetVisibility(!bOpen);
 	}
+
+	SetOcclusionCurtainActive(bOcclusionCurtainActive);
 
 	if (bOpen && OpenSound)
 	{
@@ -263,6 +382,7 @@ void AFCDoorBase::SetDoorWidth(float NewDoorWidth)
 		return;
 	}
 
+	FlushNetDormancy();
 	DoorWidth = ClampedWidth;
 	UpdateDoorDimensions();
 }
@@ -280,6 +400,7 @@ void AFCDoorBase::SetPassageDepth(float NewPassageDepth)
 		return;
 	}
 
+	FlushNetDormancy();
 	PassageDepth = ClampedDepth;
 	UpdateDoorDimensions();
 }
@@ -302,6 +423,12 @@ void AFCDoorBase::UpdateDoorDimensions()
 		FitDoorMeshToBounds(DoorMesh, FVector(ClampedGateDepth, ClampedWidth, ClampedHeight), ClampedFloor);
 	}
 
+	if (OcclusionCurtainMesh)
+	{
+		const float CurtainDepth = FMath::Min(10.0f, ClampedGateDepth);
+		FitDoorMeshToBounds(OcclusionCurtainMesh, FVector(CurtainDepth, ClampedWidth, ClampedHeight), ClampedFloor);
+	}
+
 	if (InteractionTrigger)
 	{
 		InteractionTrigger->SetBoxExtent(FVector(ClampedDepth * 0.5f, ClampedWidth * 0.5f, ClampedHeight * 0.5f));
@@ -312,4 +439,15 @@ void AFCDoorBase::UpdateDoorDimensions()
 void AFCDoorBase::OnRep_DoorWidth()
 {
 	UpdateDoorDimensions();
+}
+
+void AFCDoorBase::OnRep_ConnectedRooms()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterDoor(this);
+		}
+	}
 }

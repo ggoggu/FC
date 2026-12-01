@@ -28,7 +28,7 @@ bool FFCElementStackTest::RunTest(const FString& Parameters)
 	if (ElementComp)
 	{
 		TestEqual(TEXT("Initial total element stacks must be 0"), ElementComp->GetTotalElementStacks(), 0);
-		TestEqual(TEXT("Default MaxTotalStacks must be 7"), ElementComp->GetMaxTotalStacks(), 7);
+		TestEqual(TEXT("Default MaxTotalStacks must be 3"), ElementComp->GetMaxTotalStacks(), 3);
 
 		ElementComp->AddElementStacks({ FCGameplayTags::Element_Fire.GetTag(), FCGameplayTags::Element_Earth.GetTag() });
 
@@ -44,41 +44,44 @@ bool FFCElementStackTest::RunTest(const FString& Parameters)
 	}
 
 	// =========================================================================
-	// Test 2: Maximum 7 Stacks Cap & FIFO Overflow Policy
+	// Test 2: Default 3-Stack Cap, FIFO Overflow & Dynamic Cap Expansion
 	// =========================================================================
 	if (ElementComp)
 	{
-		ElementComp->AddElementStacks({
-			FCGameplayTags::Element_Water.GetTag(),
-			FCGameplayTags::Element_Wind.GetTag(),
-			FCGameplayTags::Element_Lightning.GetTag(),
-			FCGameplayTags::Element_Holy.GetTag(),
-			FCGameplayTags::Element_Dark.GetTag()
-		});
-		TestEqual(TEXT("Total stacks at cap must be 7"), ElementComp->GetTotalElementStacks(), 7);
+		ElementComp->AddElementStack(FCGameplayTags::Element_Water, 1);
+		TestEqual(TEXT("Total stacks at default cap must be 3"), ElementComp->GetTotalElementStacks(), 3);
 
 		const TArray<FGameplayTag> CurrentStacks = ElementComp->GetAllElementStacks();
-		TestTrue(TEXT("Oldest stack is Fire"), CurrentStacks.Num() == 7 && CurrentStacks[0] == FCGameplayTags::Element_Fire);
+		TestTrue(TEXT("Oldest stack is Fire"), CurrentStacks.Num() == 3 && CurrentStacks[0] == FCGameplayTags::Element_Fire);
 
-		ElementComp->AddElementStack(FCGameplayTags::Element_Fire, 1);
-		TestEqual(TEXT("Total stacks must remain capped at 7"), ElementComp->GetTotalElementStacks(), 7);
+		ElementComp->AddElementStack(FCGameplayTags::Element_Wind, 1);
+		TestEqual(TEXT("Total stacks must remain capped at 3"), ElementComp->GetTotalElementStacks(), 3);
 
 		const TArray<FGameplayTag> FifoStacks = ElementComp->GetAllElementStacks();
-		TestTrue(TEXT("After FIFO overflow, first element must be Earth"), FifoStacks.Num() == 7 && FifoStacks[0] == FCGameplayTags::Element_Earth);
-		TestTrue(TEXT("After FIFO overflow, last element must be Fire"), FifoStacks.Num() == 7 && FifoStacks.Last() == FCGameplayTags::Element_Fire);
+		TestTrue(TEXT("After FIFO overflow, first element must be Earth"), FifoStacks.Num() == 3 && FifoStacks[0] == FCGameplayTags::Element_Earth);
+		TestTrue(TEXT("After FIFO overflow, last element must be Wind"), FifoStacks.Num() == 3 && FifoStacks.Last() == FCGameplayTags::Element_Wind);
+
+		// Simulate card/relic effect increasing cap from 3 -> 5
+		ElementComp->ModifyMaxTotalStacks(2);
+		TestEqual(TEXT("Expanded MaxTotalStacks must be 5"), ElementComp->GetMaxTotalStacks(), 5);
+		ElementComp->AddElementStacks({ FCGameplayTags::Element_Lightning.GetTag(), FCGameplayTags::Element_Holy.GetTag() });
+		TestEqual(TEXT("Total stacks after dynamic expansion must be 5"), ElementComp->GetTotalElementStacks(), 5);
 	}
 
 	// =========================================================================
-	// Test 3: Clamp Overflow Policy
+	// Test 3: Clamp Overflow Policy & Cap Reduction Trimming
 	// =========================================================================
 	if (ElementComp)
 	{
 		ElementComp->SetOverflowPolicy(EFCElementOverflowPolicy::Clamp);
 		TestEqual(TEXT("Overflow policy should be Clamp"), (uint8)ElementComp->GetOverflowPolicy(), (uint8)EFCElementOverflowPolicy::Clamp);
 
-		const bool bAdded = ElementComp->AddElementStack(FCGameplayTags::Element_Water, 1);
-		TestFalse(TEXT("Adding beyond 7 in Clamp mode must return false"), bAdded);
-		TestEqual(TEXT("Total stacks must stay 7"), ElementComp->GetTotalElementStacks(), 7);
+		const bool bAdded = ElementComp->AddElementStack(FCGameplayTags::Element_Dark, 1);
+		TestFalse(TEXT("Adding beyond 5 in Clamp mode must return false"), bAdded);
+		TestEqual(TEXT("Total stacks must stay 5"), ElementComp->GetTotalElementStacks(), 5);
+
+		ElementComp->SetMaxTotalStacks(3);
+		TestEqual(TEXT("Reducing cap back to 3 trims oldest stacks to 3"), ElementComp->GetTotalElementStacks(), 3);
 	}
 
 	// =========================================================================
@@ -237,6 +240,7 @@ bool FFCElementStackTest::RunTest(const FString& Parameters)
 		{
 			OverheadVM->BindToElementComponent(MobElemComp);
 			TestEqual(TEXT("Initial OverheadVM TotalStacks should be 0"), OverheadVM->TotalStacks, 0);
+			TestEqual(TEXT("Initial OverheadVM MaxStacks should be 3"), OverheadVM->MaxStacks, 3);
 			TestFalse(TEXT("OverheadVM bHasAnyStack should be false"), OverheadVM->bHasAnyStack);
 			TestEqual(TEXT("OverheadVM Visibility should be Collapsed"), OverheadVM->GetVisibilityBasedOnStacks(), ESlateVisibility::Collapsed);
 
@@ -253,6 +257,9 @@ bool FFCElementStackTest::RunTest(const FString& Parameters)
 				TestTrue(TEXT("Stack 0 element is Fire"), OverheadVM->CurrentStacks[0] == FCGameplayTags::Element_Fire);
 				TestTrue(TEXT("Stack 1 element is Water"), OverheadVM->CurrentStacks[1] == FCGameplayTags::Element_Water);
 			}
+
+			MobElemComp->ModifyMaxTotalStacks(2);
+			TestEqual(TEXT("OverheadVM MaxStacks should sync to 5 after ModifyMaxTotalStacks"), OverheadVM->MaxStacks, 5);
 
 			MobElemComp->ClearAllElementStacks();
 			TestEqual(TEXT("OverheadVM TotalStacks after clear should be 0"), OverheadVM->TotalStacks, 0);

@@ -5,6 +5,8 @@
 #include "Character/Mob/FCMobCharacter.h"
 #include "AbilitySystem/FCAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "UI/View/FCCardWidget.h"
+#include "UI/ViewModel/FCHUDViewModel.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -175,6 +177,90 @@ bool FFCPlayerCharacterTest::RunTest(const FString& Parameters)
 
 			// Calling Jump while dead should be safely rejected
 			PlayerChar->Jump();
+		}
+	}
+
+	// =========================================================================
+	// Test 9: Projectile Card Aiming Continuous Rotation & Cleanup
+	// =========================================================================
+	{
+		AFCPlayerCharacter* PlayerChar = NewObject<AFCPlayerCharacter>();
+		TestNotNull(TEXT("Player should be valid for card aiming test"), PlayerChar);
+
+		if (PlayerChar)
+		{
+			PlayerChar->SetActorRotation(FRotator(0.0f, 0.0f, 0.0f));
+			TestFalse(TEXT("Card aiming should be inactive initially"), PlayerChar->IsAimingProjectileCard());
+
+			PlayerChar->StartCardAiming(90.0f);
+			TestTrue(TEXT("StartCardAiming should activate aiming state"), PlayerChar->IsAimingProjectileCard());
+			TestNearlyEqual(TEXT("CardAimTargetYaw should be 90"), PlayerChar->GetCardAimTargetYaw(), 90.0f, 0.1f);
+			if (UCharacterMovementComponent* MoveComp = PlayerChar->GetCharacterMovement())
+			{
+				TestFalse(TEXT("bOrientRotationToMovement should be disabled while aiming"), MoveComp->bOrientRotationToMovement);
+			}
+
+			// Tick should smoothly rotate toward 90 degrees without instant snap on a short frame
+			PlayerChar->Tick(0.05f);
+			const float YawAfterStep = static_cast<float>(PlayerChar->GetActorRotation().Yaw);
+			TestTrue(TEXT("Tick should rotate character smoothly toward target yaw"), YawAfterStep > 5.0f && YawAfterStep < 89.0f);
+
+			PlayerChar->UpdateCardAimYaw(135.0f);
+			TestNearlyEqual(TEXT("UpdateCardAimYaw should update target yaw to 135"), PlayerChar->GetCardAimTargetYaw(), 135.0f, 0.1f);
+
+			PlayerChar->StopCardAiming();
+			TestFalse(TEXT("StopCardAiming should clear aiming state"), PlayerChar->IsAimingProjectileCard());
+			if (UCharacterMovementComponent* MoveComp = PlayerChar->GetCharacterMovement())
+			{
+				TestTrue(TEXT("bOrientRotationToMovement should be restored after StopCardAiming"), MoveComp->bOrientRotationToMovement);
+			}
+
+			// Dying while aiming must automatically clear aiming state
+			PlayerChar->StartCardAiming(45.0f);
+			TestTrue(TEXT("Aiming should be active before death"), PlayerChar->IsAimingProjectileCard());
+			PlayerChar->Die();
+			TestFalse(TEXT("Die() must stop active card aiming"), PlayerChar->IsAimingProjectileCard());
+		}
+	}
+
+	// =========================================================================
+	// Test 10: Projectile Card Invisible Aiming Visual & HUD Aim ViewModel State
+	// =========================================================================
+	{
+		UFCCardWidget* CardWidget = NewObject<UFCCardWidget>();
+		TestNotNull(TEXT("CardWidget should be valid"), CardWidget);
+		if (CardWidget)
+		{
+			TestFalse(TEXT("Card aiming visual should be false initially"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("Card opacity should be 1.0 initially"), CardWidget->GetRenderOpacity(), 1.0f, 0.01f);
+
+			CardWidget->SetAimingVisualState(true, true);
+			TestTrue(TEXT("Card aiming visual should be true"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("Projectile card must be fully invisible (0.0 opacity) while aiming"), CardWidget->GetRenderOpacity(), 0.0f, 0.01f);
+
+			// Recycling card via SetCardViewModel must restore full opacity (pool safety)
+			CardWidget->SetCardViewModel(nullptr);
+			TestFalse(TEXT("SetCardViewModel must reset aiming visual state"), CardWidget->IsAimingVisual());
+			TestNearlyEqual(TEXT("SetCardViewModel must restore opacity to 1.0"), CardWidget->GetRenderOpacity(), 1.0f, 0.01f);
+
+			// CancelDrag must be safe when idle and keep dragging state false
+			CardWidget->CancelDrag();
+			TestFalse(TEXT("CancelDrag should keep IsDragging false"), CardWidget->IsDragging());
+		}
+
+		UFCHUDViewModel* HudVM = NewObject<UFCHUDViewModel>();
+		TestNotNull(TEXT("HUDViewModel should be valid"), HudVM);
+		if (HudVM)
+		{
+			HudVM->SetCardAimState(true, true, true);
+			TestTrue(TEXT("HUDViewModel bIsAimingProjectileCard should be true"), HudVM->bIsAimingProjectileCard);
+			TestTrue(TEXT("HUDViewModel bHasLockedAimTarget should be true"), HudVM->bHasLockedAimTarget);
+			TestTrue(TEXT("HUDViewModel bIsAimAligned should be true"), HudVM->bIsAimAligned);
+
+			HudVM->SetCardAimState(false, false, false);
+			TestFalse(TEXT("HUDViewModel bIsAimingProjectileCard should clear"), HudVM->bIsAimingProjectileCard);
+			TestFalse(TEXT("HUDViewModel bHasLockedAimTarget should clear"), HudVM->bHasLockedAimTarget);
+			TestFalse(TEXT("HUDViewModel bIsAimAligned should clear"), HudVM->bIsAimAligned);
 		}
 	}
 

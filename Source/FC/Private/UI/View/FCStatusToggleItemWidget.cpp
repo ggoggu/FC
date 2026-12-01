@@ -100,7 +100,7 @@ void UFCStatusToggleItemWidget::UpdateVisuals()
 		{
 			if (UTexture2D* LoadedTex = ItemViewModel->Icon.LoadSynchronous())
 			{
-				IconImage->SetBrushFromTexture(LoadedTex, true);
+				IconImage->SetBrushFromTexture(LoadedTex, false);
 				IconImage->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 			}
 			else

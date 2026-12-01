@@ -11,6 +11,7 @@
 #include "Map/FCDestructibleWall.h"
 #include "Map/FCDoorBase.h"
 #include "Map/FCRoomBase.h"
+#include "Map/FCRoomVisibilitySubsystem.h"
 #include "Math/RandomStream.h"
 #include "Net/UnrealNetwork.h"
 
@@ -144,6 +145,7 @@ void AFCDungeonManager::ClearDungeon()
 	}
 
 	SpawnedRooms.Empty();
+	SpawnedRoomMap.Empty();
 	SpawnedSharedDoors.Empty();
 	EdgeDoorMap.Empty();
 	RoomGrid.Empty();
@@ -248,10 +250,23 @@ void AFCDungeonManager::TeleportPlayersToStartRoom()
 			}
 		}
 	}
+
+	if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+	{
+		VisibilitySubsystem->RefreshVisibilityForLocalPlayer();
+	}
 }
 
 AFCRoomBase* AFCDungeonManager::GetRoomAt(const FIntPoint& Coord) const
 {
+	if (const TObjectPtr<AFCRoomBase>* FoundRoom = SpawnedRoomMap.Find(Coord))
+	{
+		if (IsValid(*FoundRoom))
+		{
+			return FoundRoom->Get();
+		}
+	}
+
 	for (const TObjectPtr<AFCRoomBase>& Room : SpawnedRooms)
 	{
 		if (Room && Room->GetRoomData().Coordinates == Coord)
@@ -269,7 +284,7 @@ void AFCDungeonManager::RevealAdjacentRooms(const FIntPoint& CenterCoord)
 		return;
 	}
 
-	const TArray<FIntPoint> Adjacents = GetAdjacentCoordinates(CenterCoord);
+	const TStaticArray<FIntPoint, 4> Adjacents = GetAdjacentCoordinates(CenterCoord);
 	for (const FIntPoint& Adj : Adjacents)
 	{
 		AFCRoomBase* NeighborRoom = GetRoomAt(Adj);
@@ -372,7 +387,7 @@ void AFCDungeonManager::BuildSkeleton()
 		}
 
 		const FIntPoint ExpandPos = RoomQueue[SelectedIndex];
-		const TArray<FIntPoint> Adjacents = GetAdjacentCoordinates(ExpandPos);
+		const TStaticArray<FIntPoint, 4> Adjacents = GetAdjacentCoordinates(ExpandPos);
 
 		TArray<FIntPoint> ValidEmptyAdjacents;
 		for (const FIntPoint& Adj : Adjacents)
@@ -739,18 +754,54 @@ void AFCDungeonManager::SpawnDungeonRooms()
 
 	const FVector OriginLocation = GetActorLocation();
 
-	for (const auto& Pair : RoomGrid)
+	// Sort coordinates by DistanceFromStart ascending so rooms near the Start Room receive distinct variants first
+	TArray<FIntPoint> OrderedCoords;
+	RoomGrid.GetKeys(OrderedCoords);
+	OrderedCoords.Sort([this](const FIntPoint& A, const FIntPoint& B)
 	{
-		const FIntPoint& Coord = Pair.Key;
-		const FFCRoomData& Data = Pair.Value;
+		const int32 DistA = RoomGrid[A].DistanceFromStart;
+		const int32 DistB = RoomGrid[B].DistanceFromStart;
+		if (DistA != DistB)
+		{
+			return DistA < DistB;
+		}
+		if (A.X != B.X)
+		{
+			return A.X < B.X;
+		}
+		return A.Y < B.Y;
+	});
+
+	TMap<FIntPoint, TSubclassOf<AFCRoomBase>> AssignedNormalClasses;
+	TMap<TSubclassOf<AFCRoomBase>, int32> NormalRoomUsageCounts;
+	const bool bHasNormalTagOverride = RoomTagClassMap.Contains(FCGameplayTags::Dungeon_Room_Normal.GetTag()) &&
+		RoomTagClassMap[FCGameplayTags::Dungeon_Room_Normal.GetTag()] != nullptr;
+
+	for (const FIntPoint& Coord : OrderedCoords)
+	{
+		const FFCRoomData& Data = RoomGrid[Coord];
 
 		const FVector WorldLocation = OriginLocation + FVector(Coord.X * CellSize, Coord.Y * CellSize, 0.0f);
 		const FTransform SpawnTransform(FRotator::ZeroRotator, WorldLocation, FVector::OneVector);
 
-		TSubclassOf<AFCRoomBase> RoomClass = GetRoomClassForType(Data.RoomType);
+		TSubclassOf<AFCRoomBase> RoomClass = nullptr;
+		if (Data.RoomType == EFCRoomType::Normal && bAvoidAdjacentDuplicateNormalRooms && !bHasNormalTagOverride)
+		{
+			RoomClass = SelectNormalRoomClassForCoord(Coord, AssignedNormalClasses, NormalRoomUsageCounts);
+		}
+		else
+		{
+			RoomClass = GetRoomClassForType(Data.RoomType);
+		}
 		if (!RoomClass)
 		{
 			RoomClass = GetRandomDefaultRoomClass();
+		}
+
+		if (Data.RoomType == EFCRoomType::Normal && RoomClass)
+		{
+			AssignedNormalClasses.Add(Coord, RoomClass);
+			NormalRoomUsageCounts.FindOrAdd(RoomClass) += 1;
 		}
 
 		AFCRoomBase* SpawnedRoom = World->SpawnActorDeferred<AFCRoomBase>(
@@ -796,6 +847,7 @@ void AFCDungeonManager::SpawnDungeonRooms()
 			SpawnedRoom->InitializeRoom(Data);
 			SpawnedRoom->OnRoomStateChanged.AddDynamic(this, &AFCDungeonManager::HandleRoomStateChanged);
 			SpawnedRooms.Add(SpawnedRoom);
+			SpawnedRoomMap.Add(Coord, SpawnedRoom);
 		}
 	}
 }
@@ -894,6 +946,7 @@ void AFCDungeonManager::SpawnSharedDoorways()
 		if (NewDoor)
 		{
 			NewDoor->SetPassageDepth(RoomGapDepth);
+			NewDoor->SetConnectedRooms(RoomA, RoomB);
 			UGameplayStatics::FinishSpawningActor(NewDoor, DoorTransform);
 
 			RoomA->RegisterConnectedDoor(NewDoor);
@@ -1026,6 +1079,108 @@ TSubclassOf<AFCRoomBase> AFCDungeonManager::GetRandomDefaultRoomClass() const
 	}
 
 	return FirstValidClass;
+}
+
+TSubclassOf<AFCRoomBase> AFCDungeonManager::SelectNormalRoomClassForCoord(
+	const FIntPoint& Coord,
+	const TMap<FIntPoint, TSubclassOf<AFCRoomBase>>& AssignedNormalClasses,
+	const TMap<TSubclassOf<AFCRoomBase>, int32>& UsageCounts) const
+{
+	TArray<const FFCDungeonRoomWeight*> ValidEntries;
+	ValidEntries.Reserve(DefaultRooms.Num());
+	for (const FFCDungeonRoomWeight& Entry : DefaultRooms)
+	{
+		if (Entry.RoomClass && Entry.Weight > 0.0f)
+		{
+			ValidEntries.Add(&Entry);
+		}
+	}
+
+	if (ValidEntries.Num() == 0)
+	{
+		return AFCRoomBase::StaticClass();
+	}
+	if (ValidEntries.Num() == 1)
+	{
+		return ValidEntries[0]->RoomClass;
+	}
+
+	// Gather classes already assigned to orthogonal neighbors
+	TSet<UClass*> NeighborClasses;
+	for (const FIntPoint& AdjCoord : GetAdjacentCoordinates(Coord))
+	{
+		if (const TSubclassOf<AFCRoomBase>* AdjClass = AssignedNormalClasses.Find(AdjCoord))
+		{
+			if (*AdjClass)
+			{
+				NeighborClasses.Add(AdjClass->Get());
+			}
+		}
+	}
+
+	// Prefer entries not used by any orthogonal neighbor
+	TArray<const FFCDungeonRoomWeight*> NonNeighborEntries;
+	NonNeighborEntries.Reserve(ValidEntries.Num());
+	for (const FFCDungeonRoomWeight* Entry : ValidEntries)
+	{
+		if (!NeighborClasses.Contains(Entry->RoomClass.Get()))
+		{
+			NonNeighborEntries.Add(Entry);
+		}
+	}
+
+	const TArray<const FFCDungeonRoomWeight*>& ActivePool = (NonNeighborEntries.Num() > 0) ? NonNeighborEntries : ValidEntries;
+
+	// Prefer unused variants first so every configured normal room appears before repeating
+	int32 MinUsage = TNumericLimits<int32>::Max();
+	for (const FFCDungeonRoomWeight* Entry : ActivePool)
+	{
+		const int32* FoundCount = UsageCounts.Find(Entry->RoomClass);
+		const int32 Count = FoundCount ? *FoundCount : 0;
+		if (Count < MinUsage)
+		{
+			MinUsage = Count;
+		}
+	}
+
+	TArray<TPair<TSubclassOf<AFCRoomBase>, float>> WeightedCandidates;
+	WeightedCandidates.Reserve(ActivePool.Num());
+	float TotalWeight = 0.0f;
+
+	for (const FFCDungeonRoomWeight* Entry : ActivePool)
+	{
+		const int32* FoundCount = UsageCounts.Find(Entry->RoomClass);
+		const int32 Count = FoundCount ? *FoundCount : 0;
+		if (MinUsage == 0 && Count > 0)
+		{
+			continue;
+		}
+
+		const float EffectiveWeight = Entry->Weight / static_cast<float>(1 + Count);
+		if (EffectiveWeight > 0.0f)
+		{
+			WeightedCandidates.Emplace(Entry->RoomClass, EffectiveWeight);
+			TotalWeight += EffectiveWeight;
+		}
+	}
+
+	if (WeightedCandidates.Num() == 0 || TotalWeight <= 0.0f)
+	{
+		return ActivePool[0]->RoomClass;
+	}
+
+	const float RandomRoll = FMath::FRandRange(0.0f, TotalWeight);
+	float AccumulatedWeight = 0.0f;
+	for (const TPair<TSubclassOf<AFCRoomBase>, float>& Candidate : WeightedCandidates)
+	{
+		AccumulatedWeight += Candidate.Value;
+		if (RandomRoll <= AccumulatedWeight)
+		{
+			return Candidate.Key;
+		}
+	}
+
+	return WeightedCandidates.Last().Key;
 }
 
 TSubclassOf<AFCDoorBase> AFCDungeonManager::GetRandomDoorFromPool() const
@@ -1208,20 +1363,20 @@ TSubclassOf<AFCRoomBase> AFCDungeonManager::GetRoomClassForType(EFCRoomType Type
 	return GetRoomClassForTag(GetRoomTypeTag(Type));
 }
 
-TArray<FIntPoint> AFCDungeonManager::GetAdjacentCoordinates(const FIntPoint& Coord) const
+TStaticArray<FIntPoint, 4> AFCDungeonManager::GetAdjacentCoordinates(const FIntPoint& Coord) const
 {
-	TArray<FIntPoint> Adjacents;
-	Adjacents.Add(FIntPoint(Coord.X, Coord.Y + 1)); // North
-	Adjacents.Add(FIntPoint(Coord.X, Coord.Y - 1)); // South
-	Adjacents.Add(FIntPoint(Coord.X + 1, Coord.Y)); // East
-	Adjacents.Add(FIntPoint(Coord.X - 1, Coord.Y)); // West
+	TStaticArray<FIntPoint, 4> Adjacents;
+	Adjacents[0] = FIntPoint(Coord.X, Coord.Y + 1); // North
+	Adjacents[1] = FIntPoint(Coord.X, Coord.Y - 1); // South
+	Adjacents[2] = FIntPoint(Coord.X + 1, Coord.Y); // East
+	Adjacents[3] = FIntPoint(Coord.X - 1, Coord.Y); // West
 	return Adjacents;
 }
 
 int32 AFCDungeonManager::CountAdjacentRooms(const FIntPoint& Coord) const
 {
 	int32 Count = 0;
-	const TArray<FIntPoint> Adjacents = GetAdjacentCoordinates(Coord);
+	const TStaticArray<FIntPoint, 4> Adjacents = GetAdjacentCoordinates(Coord);
 	for (const FIntPoint& Adj : Adjacents)
 	{
 		if (RoomGrid.Contains(Adj))
@@ -1234,7 +1389,7 @@ int32 AFCDungeonManager::CountAdjacentRooms(const FIntPoint& Coord) const
 
 bool AFCDungeonManager::HasAdjacentRoomOfType(const FIntPoint& Coord, EFCRoomType Type) const
 {
-	const TArray<FIntPoint> Adjacents = GetAdjacentCoordinates(Coord);
+	const TStaticArray<FIntPoint, 4> Adjacents = GetAdjacentCoordinates(Coord);
 	for (const FIntPoint& Adj : Adjacents)
 	{
 		if (const FFCRoomData* Room = RoomGrid.Find(Adj))
@@ -1271,7 +1426,7 @@ void AFCDungeonManager::RecalculateDistancesFrom(const FIntPoint& OriginCoord)
 		Queue.Dequeue(Current);
 
 		const int32 CurrentDist = RoomGrid[Current].DistanceFromStart;
-		const TArray<FIntPoint> Neighbors = GetAdjacentCoordinates(Current);
+		const TStaticArray<FIntPoint, 4> Neighbors = GetAdjacentCoordinates(Current);
 
 		for (const FIntPoint& Neighbor : Neighbors)
 		{

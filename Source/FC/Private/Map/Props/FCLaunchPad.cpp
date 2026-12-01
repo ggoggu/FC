@@ -12,6 +12,8 @@ AFCLaunchPad::AFCLaunchPad()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -82,6 +84,7 @@ bool AFCLaunchPad::TryLaunchActor(AActor* TargetActor)
 		return false;
 	}
 
+	FlushNetDormancy();
 	TargetCharacter->LaunchCharacter(WorldVelocity, true, true);
 	bIsReady = false;
 
@@ -114,6 +117,7 @@ void AFCLaunchPad::HandleCooldownComplete()
 		return;
 	}
 
+	FlushNetDormancy();
 	bIsReady = true;
 	OnPlayLaunchCosmetics(bIsReady);
 }

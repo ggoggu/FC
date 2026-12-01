@@ -44,6 +44,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Card|Actions")
 	void RequestPlayCard(const FGuid& CardGuid, const FFCCardTargetInfo& TargetInfo);
 
+	/** Starts continuous character rotation toward cursor aim while holding/dragging a projectile card */
+	UFUNCTION(BlueprintCallable, Category = "Card|Targeting")
+	void BeginCardAiming(const UFCCardDataAsset* CardAsset);
+
+	/** Stops continuous character aim rotation when card hold/drag ends */
+	UFUNCTION(BlueprintCallable, Category = "Card|Targeting")
+	void EndCardAiming();
+
+	/** Returns the projectile card currently driving aim rotation, if any */
+	UFUNCTION(BlueprintPure, Category = "Card|Targeting")
+	const UFCCardDataAsset* GetActiveAimingCard() const { return ActiveAimingCard.Get(); }
+
 	/** Authoritative Server RPC to claim a card pickup actor in the world */
 	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Card|Pickup")
 	void Server_ClaimCardPickup(AFCCardPickupActor* PickupActor, EFCCardZone Destination = EFCCardZone::DiscardPile);
@@ -103,6 +115,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void PlayerTick(float DeltaTime) override;
 	virtual void SetupInputComponent() override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -166,6 +179,11 @@ protected:
 
 private:
 	void InitializeDefaultMappingContext();
+	bool ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardAsset, float& OutAimYaw);
+
+	/** Currently held/dragged projectile card driving continuous character rotation */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<const UFCCardDataAsset> ActiveAimingCard;
 
 	/** Server-side timestamp for pickup RPC rate-limiting */
 	double LastClaimPickupServerTime = -1000.0;

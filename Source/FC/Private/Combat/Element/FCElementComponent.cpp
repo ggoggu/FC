@@ -19,6 +19,7 @@ void UFCElementComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME_CONDITION(UFCElementComponent, StackContainer, COND_None);
+	DOREPLIFETIME_CONDITION(UFCElementComponent, MaxTotalStacks, COND_None);
 }
 
 bool UFCElementComponent::IsValidActiveElementTag(FGameplayTag Tag)
@@ -363,6 +364,50 @@ bool UFCElementComponent::EvaluateElementReactions(AActor* InstigatorActor)
 	return bTriggeredAny;
 }
 
+void UFCElementComponent::SetMaxTotalStacks(int32 InMaxStacks)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+
+	const int32 ClampedMax = FMath::Max(1, InMaxStacks);
+	if (MaxTotalStacks == ClampedMax)
+	{
+		return;
+	}
+
+	MaxTotalStacks = ClampedMax;
+
+	if (StackContainer.Items.Num() > MaxTotalStacks)
+	{
+		const int32 ExcessCount = StackContainer.Items.Num() - MaxTotalStacks;
+		StackContainer.Items.RemoveAt(0, ExcessCount);
+		StackContainer.MarkArrayDirty();
+	}
+
+	NotifyStacksChanged();
+}
+
+void UFCElementComponent::ModifyMaxTotalStacks(int32 Delta)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+	SetMaxTotalStacks(MaxTotalStacks + Delta);
+}
+
+void UFCElementComponent::OnRep_StackContainer()
+{
+	NotifyStacksChanged();
+}
+
+void UFCElementComponent::OnRep_MaxTotalStacks()
+{
+	NotifyStacksChanged();
+}
+
 void UFCElementComponent::NotifyStacksChanged()
 {
 	OnElementStacksChanged.Broadcast(GetAllElementStacks());
@@ -371,11 +416,9 @@ void UFCElementComponent::NotifyStacksChanged()
 void UFCElementComponent::NotifyStackItemAdded(FGameplayTag InElementTag)
 {
 	OnElementStackAdded.Broadcast(InElementTag, StackContainer.Items.Num());
-	NotifyStacksChanged();
 }
 
 void UFCElementComponent::NotifyStackItemRemoved(FGameplayTag InElementTag)
 {
-	OnElementStackConsumed.Broadcast(InElementTag, StackContainer.Items.Num());
-	NotifyStacksChanged();
+	OnElementStackConsumed.Broadcast(InElementTag, FMath::Max(0, StackContainer.Items.Num() - 1));
 }

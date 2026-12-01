@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "UI/ViewModel/FCHUDViewModel.h"
 #include "FCHUDWidget.generated.h"
 
 class UFCHUDViewModel;
@@ -56,9 +57,29 @@ public:
 	UFUNCTION(BlueprintPure, Category = "HUD|Widgets")
 	bool IsPileViewerOpen() const;
 
+	/** Updates HUD projectile card aiming overlay coordinates and state (pushed from AFCPlayerController) */
+	UFUNCTION(BlueprintCallable, Category = "HUD|CardAim")
+	void UpdateCardAimDisplay(const FFCCardAimDisplayData& InAimData);
+
+	/** Clears HUD projectile card aiming overlay immediately */
+	UFUNCTION(BlueprintCallable, Category = "HUD|CardAim")
+	void ClearCardAimDisplay();
+
+	/** Returns current HUD projectile card aiming display snapshot */
+	UFUNCTION(BlueprintPure, Category = "HUD|CardAim")
+	const FFCCardAimDisplayData& GetCardAimDisplayData() const { return CardAimDisplayData; }
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual int32 NativePaint(
+		const FPaintArgs& Args,
+		const FGeometry& AllottedGeometry,
+		const FSlateRect& MyCullingRect,
+		FSlateWindowElementList& OutDrawElements,
+		int32 LayerId,
+		const FWidgetStyle& InWidgetStyle,
+		bool bParentEnabled) const override;
 
 	/** Optional child hand widget (named HandWidget in Blueprint) automatically linked to HUDViewModel's HandViewModel */
 	UPROPERTY(BlueprintReadWrite, meta = (BindWidgetOptional), Category = "HUD|Widgets")
@@ -89,6 +110,48 @@ protected:
 	/** Blueprint hook triggered whenever a new ViewModel is bound */
 	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|Events")
 	void OnHUDViewModelAssigned(UFCHUDViewModel* NewViewModel);
+
+	/** Optional custom Blueprint reticle widget (named AimReticleWidget in WBP_HUD) positioned automatically at target */
+	UPROPERTY(BlueprintReadWrite, meta = (BindWidgetOptional), Category = "HUD|CardAim")
+	TObjectPtr<UWidget> AimReticleWidget;
+
+	/** Whether to draw the built-in procedural Slate aiming trajectory line and reticle */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	bool bDrawProceduralAimLines = true;
+
+	/** Aim line/reticle color while character is still rotating toward target */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	FLinearColor AimLineColor = FLinearColor(0.85f, 0.92f, 1.0f, 0.72f);
+
+	/** Aim line/reticle color once character facing is aligned with target direction */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	FLinearColor AimAlignedColor = FLinearColor(0.35f, 0.95f, 1.0f, 0.92f);
+
+	/** Reticle/line highlight color when an attackable enemy target is locked */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	FLinearColor AimLockedColor = FLinearColor(1.0f, 0.38f, 0.18f, 0.95f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "1.0"))
+	float AimLineThickness = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "4.0"))
+	float AimDashLength = 14.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "2.0"))
+	float AimDashGap = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "6.0"))
+	float AimReticleRadius = 16.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "8.0"))
+	float AimLockBracketSize = 22.0f;
+
+	/** Blueprint hook triggered when projectile card aiming state, lock-on, or alignment changes */
+	UFUNCTION(BlueprintImplementableEvent, Category = "HUD|CardAim")
+	void OnCardAimStateChanged(bool bIsAiming, bool bHasLockedTarget, bool bIsAligned);
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "HUD|CardAim")
+	FFCCardAimDisplayData CardAimDisplayData;
 
 	UPROPERTY(BlueprintReadOnly, Category = "HUD|ViewModel")
 	TObjectPtr<UFCHUDViewModel> HUDViewModel;

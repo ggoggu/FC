@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/StaticArray.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "Map/FCDungeonTypes.h"
@@ -70,6 +71,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "FC|Dungeon")
 	void SetAutoSyncDoorOffsetToCellSize(bool bEnable) { bAutoSyncDoorOffsetToCellSize = bEnable; }
+
+	UFUNCTION(BlueprintPure, Category = "FC|Dungeon")
+	bool IsAvoidAdjacentDuplicateNormalRooms() const { return bAvoidAdjacentDuplicateNormalRooms; }
+
+	UFUNCTION(BlueprintCallable, Category = "FC|Dungeon")
+	void SetAvoidAdjacentDuplicateNormalRooms(bool bEnable) { bAvoidAdjacentDuplicateNormalRooms = bEnable; }
 
 	/** Returns a randomly chosen room class from DefaultRooms based on weights */
 	UFUNCTION(BlueprintPure, Category = "FC|Dungeon")
@@ -176,6 +183,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Dungeon|Config")
 	bool bAutoSyncDoorOffsetToCellSize = true;
 
+	/** If true, normal rooms prefer unused variants and avoid repeating the same class as orthogonal neighboring rooms. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Dungeon|Config")
+	bool bAvoidAdjacentDuplicateNormalRooms = true;
+
 	// Modular Room Classes
 	/** Open-ended tag-to-room class map (Dungeon.Room.*) for parallel room archetype additions without C++ switches */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "FC|Dungeon|Classes")
@@ -246,9 +257,17 @@ private:
 	void SpawnSharedDoorways();
 	void SetupSecretPassages();
 	TSubclassOf<AFCRoomBase> GetRoomClassForType(EFCRoomType Type) const;
+	TSubclassOf<AFCRoomBase> SelectNormalRoomClassForCoord(
+		const FIntPoint& Coord,
+		const TMap<FIntPoint, TSubclassOf<AFCRoomBase>>& AssignedNormalClasses,
+		const TMap<TSubclassOf<AFCRoomBase>, int32>& UsageCounts) const;
+
+	// O(1) coordinate-to-room lookup cache synchronized with SpawnedRooms
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<AFCRoomBase>> SpawnedRoomMap;
 
 	// Helper functions
-	TArray<FIntPoint> GetAdjacentCoordinates(const FIntPoint& Coord) const;
+	TStaticArray<FIntPoint, 4> GetAdjacentCoordinates(const FIntPoint& Coord) const;
 	int32 CountAdjacentRooms(const FIntPoint& Coord) const;
 	bool HasAdjacentRoomOfType(const FIntPoint& Coord, EFCRoomType Type) const;
 	void RecalculateDistancesFrom(const FIntPoint& OriginCoord);

@@ -261,4 +261,7 @@ protected:
 	/** Cached container size to detect window / viewport resizes without polling overhead */
 	UPROPERTY(Transient)
 	FVector2D LastCachedContainerSize = FVector2D::ZeroVector;
+
+	/** Notifies owning AFCPlayerController when held/dragged projectile card state changes */
+	void SyncControllerCardAiming() const;
 };

@@ -8,6 +8,9 @@ class USpringArmComponent;
 class UCameraComponent;
 class ACharacter;
 class UFCCameraModeDataAsset;
+class AFCRoomBase;
+class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 /**
  * FFCCameraModeStackEntry
@@ -72,9 +75,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera")
 	bool IsFirstPerson() const;
 
+	/** Returns true if the currently active camera mode represents room-bounded top-down */
+	UFUNCTION(BlueprintPure, Category = "Camera")
+	bool IsTopDown() const;
+
 	/** Returns currently active camera mode data asset */
 	UFUNCTION(BlueprintPure, Category = "Camera")
 	UFCCameraModeDataAsset* GetCurrentCameraMode() const { return CurrentCameraMode; }
+
+	/** Returns the highest priority effective camera mode currently active or blending */
+	UFUNCTION(BlueprintPure, Category = "Camera")
+	UFCCameraModeDataAsset* GetEffectiveCameraMode() const { return ResolveEffectiveCameraMode(); }
 
 	/** Default shoulder view mode asset */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Camera|Defaults")
@@ -84,8 +95,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Camera|Defaults")
 	TObjectPtr<UFCCameraModeDataAsset> DefaultFirstPersonMode;
 
+	/** Default top-down view mode asset */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Camera|Defaults")
+	TObjectPtr<UFCCameraModeDataAsset> DefaultTopDownMode;
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Resolves the highest priority camera mode currently in stack or base */
 	UFCCameraModeDataAsset* ResolveEffectiveCameraMode() const;
@@ -95,6 +111,18 @@ protected:
 
 	/** Begins blending from current camera values to target mode values */
 	void StartBlendToMode(UFCCameraModeDataAsset* TargetMode, float Duration);
+
+	/** Updates top-down room tracking, ceiling hiding, clamped arm length, and outer black mask */
+	void UpdateTopDownRoomState(bool bImmediate, float DeltaTime);
+
+	/** Ensures the 4 outer-room mask planes exist and updates their visibility/transform */
+	void UpdateOuterMaskPlanes(bool bShow, const FVector& RoomCenter = FVector::ZeroVector, const FVector& RoomExtent = FVector::ZeroVector, float MaskZ = 0.0f);
+
+	/** Restores ceiling visibility on the currently tracked top-down room */
+	void ClearTopDownRoomState();
+
+	/** Computes max spring arm length so the camera frustum stays within RoomExtent */
+	float ComputeClampedTopDownArmLength(const UFCCameraModeDataAsset* ModeAsset, const FVector& RoomExtent) const;
 
 private:
 	UPROPERTY(Transient)
@@ -132,4 +160,13 @@ private:
 	FVector TargetSocketOffset = FVector::ZeroVector;
 	FVector TargetTargetOffset = FVector::ZeroVector;
 	float TargetFOV = 90.0f;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AFCRoomBase> ActiveTopDownRoom;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> OuterMaskPlanes;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> DefaultBlackMaskMaterial;
 };

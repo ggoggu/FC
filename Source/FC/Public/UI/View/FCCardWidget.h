@@ -95,11 +95,26 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Card|Interaction")
 	bool IsDragging() const { return bIsDragging; }
 
+	/** Cancels an active drag interaction without triggering card play */
+	UFUNCTION(BlueprintCallable, Category = "Card|Interaction")
+	void CancelDrag();
+
 	UFUNCTION(BlueprintPure, Category = "Card|Interaction")
 	bool IsHeldByHotKey() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Card|Interaction")
 	void SetIsHeldByHotKey(bool bInHeld);
+
+	/** Toggles projectile aiming visual mode (hides card via RenderOpacity while preserving input/drag capture) */
+	UFUNCTION(BlueprintCallable, Category = "Card|Interaction")
+	void SetAimingVisualState(bool bInIsAiming, bool bImmediate = false);
+
+	UFUNCTION(BlueprintPure, Category = "Card|Interaction")
+	bool IsAimingVisual() const { return bIsAimingVisual; }
+
+	/** Smoothly interpolates RenderOpacity toward target aiming opacity */
+	UFUNCTION(BlueprintCallable, Category = "Card|Layout")
+	void UpdateCardOpacity(float DeltaTime);
 
 	UFUNCTION(BlueprintPure, Category = "Card|Interaction")
 	bool IsDisplayOnly() const { return bDisplayOnly; }
@@ -159,6 +174,10 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Card|Events")
 	void OnCardSelectionStateChanged(bool bIsSelected);
 
+	/** Blueprint hook triggered when projectile card aiming visual mode toggles */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Card|Events")
+	void OnCardAimingStateChanged(bool bInIsAiming);
+
 	UPROPERTY(BlueprintReadOnly, Category = "Card|ViewModel")
 	TObjectPtr<UFCCardViewModel> CardViewModel;
 
@@ -207,6 +226,21 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Card|Interaction")
 	bool bIsHeldByHotKey = false;
+
+	/** True while this projectile card is hidden/translucent during active aim preparation */
+	UPROPERTY(BlueprintReadOnly, Category = "Card|Interaction")
+	bool bIsAimingVisual = false;
+
+	/** Render opacity applied while preparing/aiming a projectile card (0.0 = fully invisible) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card|Aiming", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float AimingRenderOpacity = 0.0f;
+
+	/** Interpolation speed for card opacity transitions when entering/exiting aiming mode */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card|Aiming", meta = (ClampMin = "0.0"))
+	float OpacityInterpSpeed = 18.0f;
+
+	float CurrentCardOpacity = 1.0f;
+	float TargetCardOpacity = 1.0f;
 
 	/** When true, disables drag/play click interactions (used in pile viewer / reward previews) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card|Interaction")

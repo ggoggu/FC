@@ -11,10 +11,7 @@ void FFCElementStackItem::PostReplicatedAdd(const FFCElementStackContainer& InAr
 
 void FFCElementStackItem::PostReplicatedChange(const FFCElementStackContainer& InArraySerializer)
 {
-	if (InArraySerializer.OwnerComponent)
-	{
-		InArraySerializer.OwnerComponent->NotifyStacksChanged();
-	}
+	// Full stack array broadcast is handled once per replication bunch in UFCElementComponent::OnRep_StackContainer
 }
 
 void FFCElementStackItem::PreReplicatedRemove(const FFCElementStackContainer& InArraySerializer)

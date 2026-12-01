@@ -7,7 +7,69 @@
 #include "GameFramework/Pawn.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "Engine/GameViewportClient.h"
 #include "CollisionQueryParams.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/SViewport.h"
+
+namespace
+{
+	/**
+	 * Resolves the live cursor position in viewport pixel coordinates.
+	 * Uses Slate's live cursor position mapped through the game viewport geometry so aiming
+	 * continues tracking accurately even while a UMG card widget holds Slate mouse capture.
+	 */
+	bool ResolveLiveViewportCursorPosition(const APlayerController* PC, FVector2D& OutScreenPos)
+	{
+		if (!PC)
+		{
+			return false;
+		}
+
+		if (FSlateApplication::IsInitialized())
+		{
+			if (const UWorld* World = PC->GetWorld())
+			{
+				if (const UGameViewportClient* ViewportClient = World->GetGameViewport())
+				{
+					if (const TSharedPtr<SViewport> ViewportWidget = ViewportClient->GetGameViewportWidget())
+					{
+						const FGeometry& ViewportGeometry = ViewportWidget->GetCachedGeometry();
+						const FVector2D LocalSize = ViewportGeometry.GetLocalSize();
+						if (LocalSize.X > 0.0f && LocalSize.Y > 0.0f)
+						{
+							const FVector2D AbsCursorPos = FSlateApplication::Get().GetCursorPos();
+							const FVector2D LocalPos = ViewportGeometry.AbsoluteToLocal(AbsCursorPos);
+
+							FVector2D ViewportPixelSize = FVector2D::ZeroVector;
+							ViewportClient->GetViewportSize(ViewportPixelSize);
+							if (ViewportPixelSize.X > 0.0f && ViewportPixelSize.Y > 0.0f)
+							{
+								OutScreenPos = FVector2D(
+									(LocalPos.X / LocalSize.X) * ViewportPixelSize.X,
+									(LocalPos.Y / LocalSize.Y) * ViewportPixelSize.Y);
+								return true;
+							}
+
+							OutScreenPos = LocalPos * ViewportGeometry.Scale;
+							return true;
+						}
+					}
+				}
+			}
+		}
+
+		float MouseX = 0.0f;
+		float MouseY = 0.0f;
+		if (PC->GetMousePosition(MouseX, MouseY))
+		{
+			OutScreenPos = FVector2D(MouseX, MouseY);
+			return true;
+		}
+
+		return false;
+	}
+}
 
 UFCCardTargetingComponent::UFCCardTargetingComponent()
 {
@@ -30,11 +92,10 @@ FFCCardTargetInfo UFCCardTargetingComponent::ResolveCardTargetUnderCursor(const 
 		return FFCCardTargetInfo();
 	}
 
-	float MouseX = 0.0f;
-	float MouseY = 0.0f;
-	if (PC->GetMousePosition(MouseX, MouseY))
+	FVector2D ScreenPos = FVector2D::ZeroVector;
+	if (ResolveLiveViewportCursorPosition(PC, ScreenPos))
 	{
-		return ResolveCardTargetAtScreenPosition(FVector2D(MouseX, MouseY), CardAsset);
+		return ResolveCardTargetAtScreenPosition(ScreenPos, CardAsset);
 	}
 
 	if (const APawn* MyPawn = PC->GetPawn())

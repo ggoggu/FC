@@ -17,6 +17,8 @@ AFCElementalHazardProp::AFCElementalHazardProp()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	ElementTag = FCGameplayTags::Element_Fire;
 
@@ -80,6 +82,7 @@ float AFCElementalHazardProp::TakeDamage(float DamageAmount, FDamageEvent const&
 		CurrentHealth = SafeMaxHealth;
 	}
 
+	FlushNetDormancy();
 	CurrentHealth = FMath::Clamp(CurrentHealth - DamageToApply, 0.0f, SafeMaxHealth);
 	if (CurrentHealth <= KINDA_SMALL_NUMBER)
 	{
@@ -158,6 +161,7 @@ void AFCElementalHazardProp::Detonate(AActor* InstigatorActor)
 		World->GetTimerManager().ClearTimer(ChainDetonationTimerHandle);
 	}
 
+	FlushNetDormancy();
 	CurrentHealth = 0.0f;
 	bIsDetonated = true;
 

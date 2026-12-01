@@ -32,7 +32,7 @@ public:
 	int32 TotalStacks = 0;
 
 	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|Element")
-	int32 MaxStacks = 7;
+	int32 MaxStacks = 3;
 
 	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|Element")
 	bool bHasAnyStack = false;

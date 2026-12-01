@@ -19,6 +19,8 @@ AFCFloorHazardZone::AFCFloorHazardZone()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(4.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -52,18 +54,61 @@ void AFCFloorHazardZone::BeginPlay()
 			HazardTrigger->OnComponentBeginOverlap.AddDynamic(this, &AFCFloorHazardZone::OnHazardTriggerBeginOverlap);
 		}
 
-		if (bAlwaysActive)
+		if (bSimulationEnabled)
 		{
-			SetHazardPhase(EFCFloorHazardPhase::Active);
-		}
-		else if (UWorld* World = GetWorld())
-		{
-			const float FirstDelay = FMath::Max(0.1f, InitialPhaseDelay > 0.0f ? InitialPhaseDelay : IdleDuration);
-			World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &AFCFloorHazardZone::AdvanceHazardPhase, FirstDelay, false);
+			if (bAlwaysActive)
+			{
+				SetHazardPhase(EFCFloorHazardPhase::Active);
+			}
+			else if (UWorld* World = GetWorld())
+			{
+				const float FirstDelay = FMath::Max(0.1f, InitialPhaseDelay > 0.0f ? InitialPhaseDelay : IdleDuration);
+				World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &AFCFloorHazardZone::AdvanceHazardPhase, FirstDelay, false);
+			}
 		}
 	}
 
 	OnPlayPhaseCosmetics(CurrentPhase);
+}
+
+void AFCFloorHazardZone::SetSimulationEnabled(bool bEnable)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bSimulationEnabled = bEnable;
+	UWorld* World = GetWorld();
+
+	if (!bSimulationEnabled)
+	{
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+			World->GetTimerManager().ClearTimer(DamageTickTimerHandle);
+		}
+		LastDamageTimeByActor.Empty();
+
+		if (CurrentPhase != EFCFloorHazardPhase::Idle)
+		{
+			FlushNetDormancy();
+			CurrentPhase = EFCFloorHazardPhase::Idle;
+			OnPlayPhaseCosmetics(CurrentPhase);
+			OnHazardPhaseChanged.Broadcast(this, CurrentPhase);
+		}
+		return;
+	}
+
+	if (bAlwaysActive)
+	{
+		SetHazardPhase(EFCFloorHazardPhase::Active);
+	}
+	else if (World && !World->GetTimerManager().IsTimerActive(PhaseTimerHandle))
+	{
+		const float FirstDelay = FMath::Max(0.1f, InitialPhaseDelay > 0.0f ? InitialPhaseDelay : IdleDuration);
+		World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &AFCFloorHazardZone::AdvanceHazardPhase, FirstDelay, false);
+	}
 }
 
 void AFCFloorHazardZone::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -89,13 +134,14 @@ void AFCFloorHazardZone::SetHazardPhase(EFCFloorHazardPhase NewPhase)
 		return;
 	}
 
+	FlushNetDormancy();
 	CurrentPhase = NewPhase;
 
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(DamageTickTimerHandle);
 
-		if (CurrentPhase == EFCFloorHazardPhase::Active)
+		if (bSimulationEnabled && CurrentPhase == EFCFloorHazardPhase::Active)
 		{
 			HandleDamageTick();
 			World->GetTimerManager().SetTimer(
@@ -107,7 +153,7 @@ void AFCFloorHazardZone::SetHazardPhase(EFCFloorHazardPhase NewPhase)
 			);
 		}
 
-		if (!bAlwaysActive)
+		if (bSimulationEnabled && !bAlwaysActive)
 		{
 			float NextDuration = IdleDuration;
 			if (CurrentPhase == EFCFloorHazardPhase::Telegraph)
@@ -135,7 +181,7 @@ void AFCFloorHazardZone::SetHazardPhase(EFCFloorHazardPhase NewPhase)
 
 void AFCFloorHazardZone::AdvanceHazardPhase()
 {
-	if (!HasAuthority() || bAlwaysActive)
+	if (!HasAuthority() || bAlwaysActive || !bSimulationEnabled)
 	{
 		return;
 	}
@@ -157,7 +203,7 @@ void AFCFloorHazardZone::AdvanceHazardPhase()
 
 void AFCFloorHazardZone::HandleDamageTick()
 {
-	if (!HasAuthority() || CurrentPhase != EFCFloorHazardPhase::Active || !HazardTrigger)
+	if (!HasAuthority() || !bSimulationEnabled || CurrentPhase != EFCFloorHazardPhase::Active || !HazardTrigger)
 	{
 		return;
 	}
@@ -277,7 +323,7 @@ void AFCFloorHazardZone::OnPlayPhaseCosmetics_Implementation(EFCFloorHazardPhase
 		HazardMesh->SetRelativeScale3D(CurrentScale);
 	}
 
-	if (NewPhase == EFCFloorHazardPhase::Active)
+	if (NewPhase == EFCFloorHazardPhase::Active && !IsHidden())
 	{
 		if (ActivateSound)
 		{

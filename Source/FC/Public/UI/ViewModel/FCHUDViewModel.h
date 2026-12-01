@@ -10,6 +10,46 @@ class UFCStatusToggleContainerViewModel;
 class UFCCardPileViewModel;
 
 /**
+ * Client-only HUD presentation payload pushed by AFCPlayerController while aiming a projectile card.
+ * Coordinates are in DPI-scaled local widget space (ready for NativePaint and CanvasPanel slots).
+ */
+USTRUCT(BlueprintType)
+struct FC_API FFCCardAimDisplayData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bIsAiming = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bHasLockedTarget = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bIsAligned = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bIsFirstPerson = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bOriginOnScreen = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bForwardEndOnScreen = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bTargetOnScreen = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	FVector2D AimOriginWidgetPos = FVector2D::ZeroVector;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	FVector2D ForwardEndWidgetPos = FVector2D::ZeroVector;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	FVector2D TargetWidgetPos = FVector2D::ZeroVector;
+};
+
+/**
  * UFCHUDViewModel
  * 
  * Top-level HUD presentation ViewModel holding player stats (Health, Mana),
@@ -60,6 +100,16 @@ public:
 	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|HUD|Cycle")
 	float CycleProgress = 0.0f;
 
+	// --- Projectile Card Aim State ---
+	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|HUD|Aim")
+	bool bIsAimingProjectileCard = false;
+
+	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|HUD|Aim")
+	bool bHasLockedAimTarget = false;
+
+	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|HUD|Aim")
+	bool bIsAimAligned = false;
+
 	// --- Sub-ViewModel ---
 	UPROPERTY(BlueprintReadWrite, FieldNotify, Category = "FC|HUD|Hand")
 	TObjectPtr<UFCHandViewModel> HandViewModel;
@@ -99,6 +149,13 @@ public:
 	void SetCycleInterval(float InInterval) { UE_MVVM_SET_PROPERTY_VALUE(CycleInterval, InInterval); }
 	void SetCycleRemainingTime(float InRemainingTime);
 	void SetCycleProgress(float InProgress) { UE_MVVM_SET_PROPERTY_VALUE(CycleProgress, InProgress); }
+
+	void SetCardAimState(bool bInAiming, bool bInLockedTarget, bool bInAligned)
+	{
+		UE_MVVM_SET_PROPERTY_VALUE(bIsAimingProjectileCard, bInAiming);
+		UE_MVVM_SET_PROPERTY_VALUE(bHasLockedAimTarget, bInLockedTarget);
+		UE_MVVM_SET_PROPERTY_VALUE(bIsAimAligned, bInAligned);
+	}
 
 	// --- Computed FieldNotify Getters ---
 	UFUNCTION(BlueprintPure, FieldNotify)

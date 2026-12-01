@@ -9,6 +9,7 @@
 #include "Game/FCGameMode.h"
 #include "GameFramework/PlayerStart.h"
 #include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -462,7 +463,24 @@ bool FFCPlayerStartRoomTest::RunTest(const FString& Parameters)
 						FBox(Center + FVector(-HalfW, -HalfW, 0.0f), Center + FVector(HalfW, HalfW, FloorH))
 					});
 
-					// All spawned walls (pillars, solid walls, flanking walls, lintels)
+					// All spawned walls (legacy wall actors or consolidated ISM instances)
+					if (UInstancedStaticMeshComponent* WallISM = Room->GetWallInstancedMeshComponent())
+					{
+						const int32 InstanceCount = WallISM->GetInstanceCount();
+						const FBox LocalUnitBox(FVector(-50.0f, -50.0f, -50.0f), FVector(50.0f, 50.0f, 50.0f));
+						for (int32 InstIdx = 0; InstIdx < InstanceCount; ++InstIdx)
+						{
+							FTransform InstWorldTransform;
+							if (WallISM->GetInstanceTransform(InstIdx, InstWorldTransform, true))
+							{
+								GeometryBoxes.Add({
+									FString::Printf(TEXT("Room(%d,%d)_WallISM%d"), Room->GetRoomData().Coordinates.X, Room->GetRoomData().Coordinates.Y, InstIdx),
+									LocalUnitBox.TransformBy(InstWorldTransform)
+								});
+							}
+						}
+					}
+
 					int32 WallIdx = 0;
 					for (const TObjectPtr<AFCWallBase>& Wall : Room->GetSpawnedWalls())
 					{
@@ -600,6 +618,70 @@ bool FFCPlayerStartRoomTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("ClearDungeon must leave 0 leaked walls"), RemainingWalls, 0);
 				TestEqual(TEXT("ClearDungeon must leave 0 leaked secret walls"), RemainingSecretWalls, 0);
 				TestEqual(TEXT("ClearDungeon must leave 0 leaked doors"), RemainingDoors, 0);
+
+				// Verify anti-repetition normal room variety: distinct classes across adjacent normal rooms
+				{
+					TestTrue(TEXT("bAvoidAdjacentDuplicateNormalRooms defaults to true"), DungeonMgr->IsAvoidAdjacentDuplicateNormalRooms());
+
+					TArray<FFCDungeonRoomWeight> VariedPool;
+					const TCHAR* RoomBPPaths[] = {
+						TEXT("/Game/Map/BP_Room_Normal_01.BP_Room_Normal_01_C"),
+						TEXT("/Game/Map/BP_Room_Normal_02.BP_Room_Normal_02_C"),
+						TEXT("/Game/Map/BP_Room_Normal_03.BP_Room_Normal_03_C"),
+						TEXT("/Game/Map/BP_Room_Normal_04.BP_Room_Normal_04_C"),
+						TEXT("/Game/Map/BP_Room_Normal_05.BP_Room_Normal_05_C"),
+						TEXT("/Game/Map/BP_Room_Normal_06.BP_Room_Normal_06_C")
+					};
+					for (const TCHAR* BPPath : RoomBPPaths)
+					{
+						if (UClass* LoadedRoomClass = LoadClass<AFCRoomBase>(nullptr, BPPath))
+						{
+							VariedPool.Add(FFCDungeonRoomWeight(LoadedRoomClass, 1.0f));
+						}
+					}
+
+					if (VariedPool.Num() >= 5)
+					{
+						DungeonMgr->SetDefaultRooms(VariedPool);
+						DungeonMgr->SetAvoidAdjacentDuplicateNormalRooms(true);
+						DungeonMgr->GenerateDungeon();
+
+						TMap<FIntPoint, UClass*> NormalCoordToClass;
+						TSet<UClass*> UsedNormalClasses;
+						for (const TObjectPtr<AFCRoomBase>& Room : DungeonMgr->GetSpawnedRooms())
+						{
+							if (Room && Room->GetRoomData().RoomType == EFCRoomType::Normal)
+							{
+								NormalCoordToClass.Add(Room->GetRoomData().Coordinates, Room->GetClass());
+								UsedNormalClasses.Add(Room->GetClass());
+							}
+						}
+
+						int32 AdjacentDuplicateCount = 0;
+						for (const auto& Entry : NormalCoordToClass)
+						{
+							const FIntPoint& Coord = Entry.Key;
+							const UClass* MyClass = Entry.Value;
+							const FIntPoint NeighborOffsets[] = { FIntPoint(1, 0), FIntPoint(0, 1) };
+							for (const FIntPoint& Offset : NeighborOffsets)
+							{
+								if (UClass* const* NeighborClass = NormalCoordToClass.Find(Coord + Offset))
+								{
+									if (*NeighborClass == MyClass)
+									{
+										++AdjacentDuplicateCount;
+									}
+								}
+							}
+						}
+
+						TestEqual(TEXT("With >= 5 normal room variants, orthogonal adjacent normal rooms must never share the same class"), AdjacentDuplicateCount, 0);
+						const int32 ExpectedMinUnique = FMath::Min(VariedPool.Num(), NormalCoordToClass.Num());
+						TestEqual(TEXT("Dungeon normal rooms must cover every available variant before repeating"), UsedNormalClasses.Num(), ExpectedMinUnique);
+
+						DungeonMgr->ClearDungeon();
+					}
+				}
 			}
 
 			TestWorld->DestroyWorld(false);

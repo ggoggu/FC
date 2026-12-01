@@ -43,6 +43,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FC|Prop|FloorHazard")
 	bool IsHazardActive() const { return CurrentPhase == EFCFloorHazardPhase::Active; }
 
+	/** Enables or hibernates hazard timers and overlap ticks (used by AFCRoomBase to pause empty rooms). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Prop|FloorHazard")
+	void SetSimulationEnabled(bool bEnable);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Prop|FloorHazard")
+	bool IsSimulationEnabled() const { return bSimulationEnabled; }
+
 	/** Forces a specific hazard phase on the authoritative server (useful for scripted triggers and tests). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Prop|FloorHazard")
 	void SetHazardPhase(EFCFloorHazardPhase NewPhase);
@@ -131,4 +138,5 @@ private:
 	FTimerHandle PhaseTimerHandle;
 	FTimerHandle DamageTickTimerHandle;
 	TMap<TWeakObjectPtr<AActor>, double> LastDamageTimeByActor;
+	bool bSimulationEnabled = true;
 };

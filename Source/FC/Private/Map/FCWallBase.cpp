@@ -7,6 +7,8 @@ AFCWallBase::AFCWallBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	SetNetDormancy(DORM_DormantAll);
+	SetNetUpdateFrequency(2.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -48,6 +50,7 @@ void AFCWallBase::SetWallDimensions(const FVector& InDimensions, float InBaseZOf
 		return;
 	}
 
+	FlushNetDormancy();
 	WallDimensions = FVector(
 		FMath::Max(0.0f, InDimensions.X),
 		FMath::Max(0.0f, InDimensions.Y),
