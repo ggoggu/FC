@@ -13,7 +13,12 @@ class AFCCardPickupActor;
 class UFCStatusPresenterComponent;
 class UFCHUDPresenterComponent;
 class UFCCardTargetingComponent;
+class UStaticMesh;
+class UStaticMeshComponent;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 struct FFCCardTargetInfo;
+struct FFCCardAimDisplayData;
 
 /**
  * AFCPlayerController
@@ -31,6 +36,7 @@ class FC_API AFCPlayerController : public APlayerController
 
 public:
 	AFCPlayerController();
+	virtual ~AFCPlayerController() override;
 
 	/** Switches input mapping contexts dynamically (e.g. between Exploration and Card Combat) */
 	UFUNCTION(BlueprintCallable, Category = "Input")
@@ -177,9 +183,61 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting", meta = (ClampMin = "50.0"))
 	float ProjectileTargetProximityRadius = 350.0f;
 
+	/** First-person 3D ground directional arrow mesh & material (client-only presentation, Depth-Tested) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Card|Targeting|GroundIndicator")
+	TObjectPtr<UStaticMesh> GroundArrowMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Card|Targeting|GroundIndicator")
+	TObjectPtr<UMaterialInterface> GroundArrowMaterial;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "40.0"))
+	float GroundAimStartOffset = 100.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "200.0"))
+	float GroundAimMaxLength = 1400.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "20.0"))
+	float GroundAimWidth = 76.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "1.0"))
+	float GroundAimZOffset = 3.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "0.0"))
+	float GroundAimWallMargin = 20.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "20.0"))
+	float GroundAimMinVisibleLength = 50.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
+	FLinearColor GroundArrowDefaultColor = FLinearColor(0.85f, 0.92f, 1.0f, 0.78f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
+	FLinearColor GroundArrowAlignedColor = FLinearColor(0.30f, 0.95f, 1.0f, 0.88f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
+	FLinearColor GroundArrowLockedColor = FLinearColor(1.0f, 0.36f, 0.16f, 0.92f);
+
 private:
 	void InitializeDefaultMappingContext();
 	bool ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardAsset, float& OutAimYaw);
+	void UpdateFirstPersonGroundArrow(
+		const class AFCPlayerCharacter* PlayerChar,
+		const FVector& TargetWorldPos,
+		const AActor* LockedTargetActor,
+		bool bHasLockedTarget,
+		bool bIsAligned);
+	void HideFirstPersonGroundArrow();
+	void DestroyFirstPersonGroundArrow();
+
+	/** Client-only 3D ground arrow mesh component (Depth-Tested against walls/obstacles, never replicated) */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> GroundArrowMeshComponent;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> GroundArrowMID;
+
+	/** Reusable client-only aim display payload to avoid per-frame allocations */
+	TUniquePtr<FFCCardAimDisplayData> CachedAimDisplayData;
 
 	/** Currently held/dragged projectile card driving continuous character rotation */
 	UPROPERTY(Transient)

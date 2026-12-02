@@ -11,6 +11,8 @@
 #include "Map/FCRoomBase.h"
 #include "Map/FCRoomVisibilitySubsystem.h"
 #include "Map/Props/FCFloorHazardZone.h"
+#include "Camera/FCCameraComponent.h"
+#include "Camera/FCCameraModeDataAsset.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -95,10 +97,11 @@ bool FFCRoomVisibilityAndOptimizationTest::RunTest(const FString& Parameters)
 					// Verify O(1) GetRoomAt lookup matches spawned room
 					TestEqual(TEXT("GetRoomAt must return exact room for coordinate"), DungeonMgr->GetRoomAt(Room->GetRoomData().Coordinates), Room.Get());
 
-					// Verify ISM wall consolidation: 0 spawned wall actors, >= 8 ISM wall instances
+					// Verify ISM wall consolidation: 0 spawned wall actors, >= 8 ISM wall instances (or >= 4 for rooms with secret wall openings)
 					TestEqual(TEXT("Room with ISM walls must spawn 0 AFCWallBase actors"), Room->GetSpawnedWalls().Num(), 0);
 					UInstancedStaticMeshComponent* WallISM = Room->GetWallInstancedMeshComponent();
-					TestTrue(TEXT("Room WallInstancedMesh must have >= 8 instances"), WallISM && WallISM->GetInstanceCount() >= 8);
+					const int32 MinExpectedWalls = (Room->GetRoomData().SecretDoorMask == 0) ? 8 : 4;
+					TestTrue(TEXT("Room WallInstancedMesh must have expected perimeter instances"), WallISM && WallISM->GetInstanceCount() >= MinExpectedWalls);
 
 					if (Room.Get() == StartRoom)
 					{
@@ -151,11 +154,20 @@ bool FFCRoomVisibilityAndOptimizationTest::RunTest(const FString& Parameters)
 				// 3. Simulate crossing into NeighborRoom via SyncVisibilityToPawnLocation
 				if (StartRoom && NeighborRoom && StartDoor)
 				{
-					APawn* TestPawn = TestWorld->SpawnActor<APawn>(APawn::StaticClass(), NeighborRoom->GetActorLocation() + FVector(0.0f, 0.0f, 100.0f), FRotator::ZeroRotator, SpawnParams);
+					const FVector NeighborLoc = NeighborRoom->GetActorLocation() + FVector(0.0f, 0.0f, 100.0f);
+					APawn* TestPawn = TestWorld->SpawnActor<APawn>(APawn::StaticClass(), NeighborLoc, FRotator::ZeroRotator, SpawnParams);
 					TestNotNull(TEXT("TestPawn must spawn"), TestPawn);
 
 					if (TestPawn)
 					{
+						if (!TestPawn->GetRootComponent())
+						{
+							USceneComponent* PawnRoot = NewObject<USceneComponent>(TestPawn, TEXT("TestPawnRoot"));
+							TestPawn->SetRootComponent(PawnRoot);
+							PawnRoot->RegisterComponent();
+						}
+						TestPawn->SetActorLocation(NeighborLoc);
+
 						VisibilitySubsystem->SyncVisibilityToPawnLocation(TestPawn);
 						TestEqual(TEXT("CurrentVisibleRoom must update to NeighborRoom"), VisibilitySubsystem->GetCurrentVisibleRoom(), NeighborRoom);
 						TestTrue(TEXT("NeighborRoom must become visible after crossing"), NeighborRoom->IsRoomVisuallyActive());
@@ -168,6 +180,69 @@ bool FFCRoomVisibilityAndOptimizationTest::RunTest(const FString& Parameters)
 						TestTrue(TEXT("StartRoom must be visible in VisitedRooms mode"), StartRoom->IsRoomVisuallyActive());
 						TestTrue(TEXT("NeighborRoom must remain visible in VisitedRooms mode"), NeighborRoom->IsRoomVisuallyActive());
 						TestFalse(TEXT("Door between two visible rooms must deactivate occlusion curtain"), StartDoor->IsOcclusionCurtainActive());
+					}
+				}
+
+				// 5. Verify Top-Down Door Visibility: lintel ISM separation, toggle without collision mutation, and outer room framing
+				if (StartRoom)
+				{
+					UInstancedStaticMeshComponent* LintelISM = StartRoom->GetDoorLintelInstancedMeshComponent();
+					TestNotNull(TEXT("StartRoom must have DoorLintelInstancedMesh component"), LintelISM);
+					if (LintelISM)
+					{
+						int32 ExpectedDoorDirs = 0;
+						const uint8 DoorMask = StartRoom->GetRoomData().DoorMask;
+						const uint8 AllDirs[4] = { EFCDungeonDoor::North, EFCDungeonDoor::South, EFCDungeonDoor::East, EFCDungeonDoor::West };
+						for (uint8 Dir : AllDirs)
+						{
+							if (DoorMask & Dir)
+							{
+								++ExpectedDoorDirs;
+							}
+						}
+
+						TestEqual(TEXT("DoorLintelInstancedMesh count must match active doorway count"), LintelISM->GetInstanceCount(), ExpectedDoorDirs);
+						TestFalse(TEXT("DoorLintelInstancedMesh must be visible before top-down mode"), LintelISM->bHiddenInGame != 0);
+
+						StartRoom->SetCeilingHiddenForTopDown(true);
+						TestTrue(TEXT("DoorLintelInstancedMesh must hide in game during top-down mode"), LintelISM->bHiddenInGame != 0);
+						TestFalse(TEXT("DoorLintelInstancedMesh visibility must be false during top-down mode"), LintelISM->IsVisible());
+						TestEqual(TEXT("DoorLintelInstancedMesh collision must remain BlockAll in top-down mode"), LintelISM->GetCollisionProfileName(), FName(TEXT("BlockAll")));
+
+						StartRoom->SetCeilingHiddenForTopDown(false);
+						TestFalse(TEXT("DoorLintelInstancedMesh must restore after leaving top-down mode"), LintelISM->bHiddenInGame != 0);
+						TestTrue(TEXT("DoorLintelInstancedMesh visibility must restore after leaving top-down mode"), LintelISM->IsVisible());
+					}
+
+					const FVector OuterExtent = UFCCameraComponent::ComputeTopDownRoomOuterExtent(StartRoom);
+					const float ExpectedOuterHalf = StartRoom->GetDoorOffset() + StartRoom->GetWallThickness();
+					TestTrue(TEXT("Top-down outer extent X must include DoorOffset + WallThickness (not inset trigger)"),
+						FMath::IsNearlyEqual(OuterExtent.X, ExpectedOuterHalf, 1.0f));
+					TestTrue(TEXT("Top-down outer extent Y must include DoorOffset + WallThickness (not inset trigger)"),
+						FMath::IsNearlyEqual(OuterExtent.Y, ExpectedOuterHalf, 1.0f));
+					TestTrue(TEXT("Top-down outer extent Z must match WallHeight"),
+						FMath::IsNearlyEqual(OuterExtent.Z, StartRoom->GetWallHeight(), 1.0f));
+
+					UFCCameraComponent* TestCamComp = NewObject<UFCCameraComponent>(StartRoom);
+					UFCCameraModeDataAsset* TestTopDownAsset = NewObject<UFCCameraModeDataAsset>(StartRoom);
+					if (TestCamComp && TestTopDownAsset)
+					{
+						TestTopDownAsset->bRoomBoundedTopDown = true;
+						TestTopDownAsset->FieldOfView = 90.0f;
+						TestTopDownAsset->TopDownRoomMargin = 50.0f;
+						TestTopDownAsset->TargetArmLength = 1200.0f;
+
+						const float AspectRatio = 16.0f / 9.0f;
+						const float ArmLen = TestCamComp->ComputeClampedTopDownArmLength(TestTopDownAsset, OuterExtent, AspectRatio);
+						const float TanHalfH = FMath::Tan(FMath::DegreesToRadians(45.0f));
+						const float TanHalfV = TanHalfH / AspectRatio;
+						const float VisibleHalfXAtWallTop = (ArmLen - OuterExtent.Z) * TanHalfV;
+						const float VisibleHalfYAtWallTop = (ArmLen - OuterExtent.Z) * TanHalfH;
+
+						TestTrue(TEXT("Top-down arm length must fit full X extent including walls/doors at 16:9"),
+							VisibleHalfXAtWallTop >= ExpectedOuterHalf);
+						TestTrue(TEXT("Top-down arm length must fit full Y extent including walls/doors at 16:9"),
+							VisibleHalfYAtWallTop >= ExpectedOuterHalf);
 					}
 				}
 

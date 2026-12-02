@@ -72,6 +72,14 @@ AFCRoomBase::AFCRoomBase()
 	WallInstancedMesh = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("WallInstancedMesh"));
 	WallInstancedMesh->SetupAttachment(SceneRoot);
 	WallInstancedMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	WallInstancedMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	WallInstancedMesh->SetNumCustomDataFloats(1);
+
+	DoorLintelInstancedMesh = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("DoorLintelInstancedMesh"));
+	DoorLintelInstancedMesh->SetupAttachment(SceneRoot);
+	DoorLintelInstancedMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	DoorLintelInstancedMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	DoorLintelInstancedMesh->SetNumCustomDataFloats(1);
 }
 
 void AFCRoomBase::OnConstruction(const FTransform& Transform)
@@ -186,10 +194,15 @@ void AFCRoomBase::CleanupSpawnedActors()
 		}
 	}
 	SpawnedWalls.Empty();
+	SpawnedLintelWalls.Empty();
 
 	if (WallInstancedMesh)
 	{
 		WallInstancedMesh->ClearInstances();
+	}
+	if (DoorLintelInstancedMesh)
+	{
+		DoorLintelInstancedMesh->ClearInstances();
 	}
 
 	ChildHazardZones.Empty();
@@ -260,6 +273,14 @@ void AFCRoomBase::InitializeRoom(const FFCRoomData& InRoomData)
 	UpdateDoorSockets();
 
 	OnSetupDoorsAndWalls(ServerRoomData.DoorMask);
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->RegisterRoom(this);
+		}
+	}
 }
 
 void AFCRoomBase::SetRoomState(EFCRoomState NewState)
@@ -499,7 +520,8 @@ void AFCRoomBase::SetRoomVisuallyActive(bool bVisible)
 	{
 		if (IsValid(Wall))
 		{
-			Wall->SetActorHiddenInGame(bShouldHide);
+			const bool bHideLintel = bCeilingHiddenForTopDown && SpawnedLintelWalls.Contains(Wall);
+			Wall->SetActorHiddenInGame(bShouldHide || bHideLintel);
 		}
 	}
 
@@ -606,7 +628,7 @@ void AFCRoomBase::SetCeilingHiddenForTopDown(bool bHideCeiling)
 	GetComponents<UStaticMeshComponent>(MeshComps);
 	for (UStaticMeshComponent* MeshComp : MeshComps)
 	{
-		if (!MeshComp || MeshComp == WallInstancedMesh)
+		if (!MeshComp || MeshComp == WallInstancedMesh || MeshComp == DoorLintelInstancedMesh)
 		{
 			continue;
 		}
@@ -623,6 +645,20 @@ void AFCRoomBase::SetCeilingHiddenForTopDown(bool bHideCeiling)
 		}
 	}
 
+	if (DoorLintelInstancedMesh)
+	{
+		DoorLintelInstancedMesh->SetHiddenInGame(bHideCeiling);
+		DoorLintelInstancedMesh->SetVisibility(!bHideCeiling, false);
+	}
+
+	for (TObjectPtr<AFCWallBase>& LintelWall : SpawnedLintelWalls)
+	{
+		if (IsValid(LintelWall))
+		{
+			LintelWall->SetActorHiddenInGame(bHideCeiling || !bIsVisuallyActive);
+		}
+	}
+
 	TArray<UChildActorComponent*> ChildActorComps;
 	GetComponents<UChildActorComponent>(ChildActorComps);
 	for (UChildActorComponent* ChildComp : ChildActorComps)
@@ -632,6 +668,209 @@ void AFCRoomBase::SetCeilingHiddenForTopDown(bool bHideCeiling)
 			if (AActor* ChildActor = ChildComp->GetChildActor())
 			{
 				ChildActor->SetActorHiddenInGame(bHideCeiling || !bIsVisuallyActive);
+			}
+		}
+	}
+}
+
+void AFCRoomBase::SetWallDirectionOpacity(uint8 DirectionBit, float Opacity)
+{
+	const int32 DirIdx = EFCDungeonDoor::DirectionBitToIndex(DirectionBit);
+	if (DirIdx < 0 || DirIdx >= 4)
+	{
+		return;
+	}
+
+	const float ClampedOpacity = FMath::Clamp(Opacity, 0.0f, 1.0f);
+	if (FMath::IsNearlyEqual(DirectionWallOpacities[DirIdx], ClampedOpacity, 0.002f))
+	{
+		return;
+	}
+
+	DirectionWallOpacities[DirIdx] = ClampedOpacity;
+	ApplyWallOpacitiesToVisuals(false);
+}
+
+void AFCRoomBase::SetAllWallDirectionOpacities(float NorthOpacity, float SouthOpacity, float EastOpacity, float WestOpacity)
+{
+	const float Desired[4] = {
+		FMath::Clamp(NorthOpacity, 0.0f, 1.0f),
+		FMath::Clamp(SouthOpacity, 0.0f, 1.0f),
+		FMath::Clamp(EastOpacity, 0.0f, 1.0f),
+		FMath::Clamp(WestOpacity, 0.0f, 1.0f)
+	};
+
+	bool bAnyChanged = false;
+	for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+	{
+		if (!FMath::IsNearlyEqual(DirectionWallOpacities[DirIdx], Desired[DirIdx], 0.002f))
+		{
+			DirectionWallOpacities[DirIdx] = Desired[DirIdx];
+			bAnyChanged = true;
+		}
+	}
+
+	if (bAnyChanged)
+	{
+		ApplyWallOpacitiesToVisuals(false);
+	}
+}
+
+void AFCRoomBase::ResetAllWallOpacities()
+{
+	SetAllWallDirectionOpacities(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+float AFCRoomBase::GetWallDirectionOpacity(uint8 DirectionBit) const
+{
+	const int32 DirIdx = EFCDungeonDoor::DirectionBitToIndex(DirectionBit);
+	return (DirIdx >= 0 && DirIdx < 4) ? DirectionWallOpacities[DirIdx] : 1.0f;
+}
+
+int32 AFCRoomBase::ResolveDirectionIndexFromLocation(const FVector& WorldLocation) const
+{
+	const FVector LocalOffset = GetActorTransform().InverseTransformPositionNoScale(WorldLocation);
+	if (FMath::Abs(LocalOffset.Y) >= FMath::Abs(LocalOffset.X))
+	{
+		return (LocalOffset.Y >= 0.0f) ? 0 : 1; // North : South
+	}
+	return (LocalOffset.X >= 0.0f) ? 2 : 3; // East : West
+}
+
+void AFCRoomBase::ApplyWallOpacitiesToVisuals(bool bForceUpdate)
+{
+	// Corner pillar opacity uses the minimum of its two adjacent walls so faded walls vanish cleanly corner-to-corner
+	// Corner order: [0:NE (+X,+Y)], [1:NW (-X,+Y)], [2:SE (+X,-Y)], [3:SW (-X,-Y)]
+	const float CornerOpacities[4] = {
+		FMath::Min(DirectionWallOpacities[0], DirectionWallOpacities[2]),
+		FMath::Min(DirectionWallOpacities[0], DirectionWallOpacities[3]),
+		FMath::Min(DirectionWallOpacities[1], DirectionWallOpacities[2]),
+		FMath::Min(DirectionWallOpacities[1], DirectionWallOpacities[3])
+	};
+
+	if (WallInstancedMesh)
+	{
+		if (WallInstancedMesh->NumCustomDataFloats < 1)
+		{
+			WallInstancedMesh->SetNumCustomDataFloats(1);
+		}
+
+		const int32 InstanceCount = WallInstancedMesh->GetInstanceCount();
+		bool bUpdatedWallISM = false;
+
+		for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+		{
+			const float FadeAmount = FMath::Clamp(1.0f - DirectionWallOpacities[DirIdx], 0.0f, 1.0f);
+			for (int32 InstanceIdx : DirectionWallInstanceIndices[DirIdx])
+			{
+				if (InstanceIdx >= 0 && InstanceIdx < InstanceCount)
+				{
+					WallInstancedMesh->SetCustomDataValue(InstanceIdx, 0, FadeAmount, false);
+					bUpdatedWallISM = true;
+				}
+			}
+		}
+
+		for (int32 CornerIdx = 0; CornerIdx < 4; ++CornerIdx)
+		{
+			const int32 InstanceIdx = CornerPillarInstanceIndices[CornerIdx];
+			if (InstanceIdx >= 0 && InstanceIdx < InstanceCount)
+			{
+				const float FadeAmount = FMath::Clamp(1.0f - CornerOpacities[CornerIdx], 0.0f, 1.0f);
+				WallInstancedMesh->SetCustomDataValue(InstanceIdx, 0, FadeAmount, false);
+				bUpdatedWallISM = true;
+			}
+		}
+
+		if (bUpdatedWallISM || bForceUpdate)
+		{
+			WallInstancedMesh->MarkRenderStateDirty();
+		}
+	}
+
+	if (DoorLintelInstancedMesh)
+	{
+		if (DoorLintelInstancedMesh->NumCustomDataFloats < 1)
+		{
+			DoorLintelInstancedMesh->SetNumCustomDataFloats(1);
+		}
+
+		const int32 LintelCount = DoorLintelInstancedMesh->GetInstanceCount();
+		bool bUpdatedLintelISM = false;
+
+		for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+		{
+			const float FadeAmount = FMath::Clamp(1.0f - DirectionWallOpacities[DirIdx], 0.0f, 1.0f);
+			for (int32 InstanceIdx : DirectionLintelInstanceIndices[DirIdx])
+			{
+				if (InstanceIdx >= 0 && InstanceIdx < LintelCount)
+				{
+					DoorLintelInstancedMesh->SetCustomDataValue(InstanceIdx, 0, FadeAmount, false);
+					bUpdatedLintelISM = true;
+				}
+			}
+		}
+
+		if (bUpdatedLintelISM || bForceUpdate)
+		{
+			DoorLintelInstancedMesh->MarkRenderStateDirty();
+		}
+	}
+
+	// Legacy spawned AFCWallBase support (when bUseInstancedWalls == false)
+	for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+	{
+		const float DirOpacity = DirectionWallOpacities[DirIdx];
+		const float FadeAmount = FMath::Clamp(1.0f - DirOpacity, 0.0f, 1.0f);
+		const bool bHideWall = DirOpacity <= 0.05f;
+		for (const TWeakObjectPtr<AFCWallBase>& WallPtr : DirectionSpawnedWalls[DirIdx])
+		{
+			if (AFCWallBase* Wall = WallPtr.Get())
+			{
+				if (UStaticMeshComponent* WallComp = Wall->GetWallMeshComponent())
+				{
+					WallComp->SetCustomPrimitiveDataFloat(0, FadeAmount);
+					const bool bHideLintel = bCeilingHiddenForTopDown && SpawnedLintelWalls.Contains(Wall);
+					WallComp->SetHiddenInGame(bHideWall || bHideLintel);
+				}
+			}
+		}
+	}
+
+	for (int32 CornerIdx = 0; CornerIdx < 4; ++CornerIdx)
+	{
+		if (AFCWallBase* CornerWall = CornerSpawnedWalls[CornerIdx].Get())
+		{
+			if (UStaticMeshComponent* WallComp = CornerWall->GetWallMeshComponent())
+			{
+				const float FadeAmount = FMath::Clamp(1.0f - CornerOpacities[CornerIdx], 0.0f, 1.0f);
+				WallComp->SetCustomPrimitiveDataFloat(0, FadeAmount);
+				WallComp->SetHiddenInGame(CornerOpacities[CornerIdx] <= 0.05f);
+			}
+		}
+	}
+
+	// Connected doors along faded directions
+	for (TObjectPtr<AFCDoorBase>& Door : ConnectedDoors)
+	{
+		if (IsValid(Door))
+		{
+			const int32 DirIdx = ResolveDirectionIndexFromLocation(Door->GetActorLocation());
+			Door->SetCameraFadeOpacity(DirectionWallOpacities[DirIdx]);
+		}
+	}
+
+	// Secret walls along faded directions
+	for (TObjectPtr<AFCDestructibleWall>& SecretWall : SecretWalls)
+	{
+		if (IsValid(SecretWall) && !SecretWall->IsWallDestroyed())
+		{
+			if (UStaticMeshComponent* IntactComp = SecretWall->GetIntactWallMeshComponent())
+			{
+				const int32 DirIdx = ResolveDirectionIndexFromLocation(SecretWall->GetActorLocation());
+				const float DirOpacity = DirectionWallOpacities[DirIdx];
+				IntactComp->SetCustomPrimitiveDataFloat(0, FMath::Clamp(1.0f - DirOpacity, 0.0f, 1.0f));
+				IntactComp->SetHiddenInGame(DirOpacity <= 0.05f);
 			}
 		}
 	}
@@ -761,6 +1000,25 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 	}
 
 	WallInstancedMesh->ClearInstances();
+	if (WallInstancedMesh->NumCustomDataFloats < 1)
+	{
+		WallInstancedMesh->SetNumCustomDataFloats(1);
+	}
+	if (DoorLintelInstancedMesh)
+	{
+		DoorLintelInstancedMesh->ClearInstances();
+		if (DoorLintelInstancedMesh->NumCustomDataFloats < 1)
+		{
+			DoorLintelInstancedMesh->SetNumCustomDataFloats(1);
+		}
+	}
+
+	for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+	{
+		DirectionWallInstanceIndices[DirIdx].Reset();
+		DirectionLintelInstanceIndices[DirIdx].Reset();
+		CornerPillarInstanceIndices[DirIdx] = INDEX_NONE;
+	}
 
 	// Copy StaticMesh and Materials from DefaultWallClass CDO so Blueprint wall styling is preserved
 	TSubclassOf<AFCWallBase> WallClassSource = DefaultWallClass ? DefaultWallClass : TSubclassOf<AFCWallBase>(AFCWallBase::StaticClass());
@@ -782,6 +1040,22 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 						WallInstancedMesh->SetMaterial(MatIdx, Mat);
 					}
 				}
+			}
+		}
+	}
+
+	if (DoorLintelInstancedMesh)
+	{
+		if (UStaticMesh* WallStaticMesh = WallInstancedMesh->GetStaticMesh())
+		{
+			DoorLintelInstancedMesh->SetStaticMesh(WallStaticMesh);
+		}
+		const int32 NumMaterials = WallInstancedMesh->GetNumMaterials();
+		for (int32 MatIdx = 0; MatIdx < NumMaterials; ++MatIdx)
+		{
+			if (UMaterialInterface* Mat = WallInstancedMesh->GetMaterial(MatIdx))
+			{
+				DoorLintelInstancedMesh->SetMaterial(MatIdx, Mat);
 			}
 		}
 	}
@@ -810,11 +1084,12 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 	const float LintelBottomZ = FloorThickness + DoorOpeningHeight;
 	const float LintelHeight = FMath::Max(0.0f, EffectiveWallHeight - LintelBottomZ);
 
-	auto AddSizedWallInstance = [&](const FVector& LocalPos, const FRotator& LocalRot, const FVector& Dimensions, float BaseZOffset)
+	auto AddSizedWallInstance = [&](const FVector& LocalPos, const FRotator& LocalRot, const FVector& Dimensions, float BaseZOffset, UInstancedStaticMeshComponent* TargetISM = nullptr) -> int32
 	{
-		if (Dimensions.X <= KINDA_SMALL_NUMBER || Dimensions.Y <= KINDA_SMALL_NUMBER || Dimensions.Z <= KINDA_SMALL_NUMBER)
+		UInstancedStaticMeshComponent* DestISM = TargetISM ? TargetISM : WallInstancedMesh.Get();
+		if (!DestISM || Dimensions.X <= KINDA_SMALL_NUMBER || Dimensions.Y <= KINDA_SMALL_NUMBER || Dimensions.Z <= KINDA_SMALL_NUMBER)
 		{
-			return;
+			return INDEX_NONE;
 		}
 
 		const FVector TargetScale(
@@ -831,18 +1106,20 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 		const FTransform MeshLocalTransform(FQuat::Identity, TargetRelLocation, TargetScale);
 		const FTransform WallFrameTransform(LocalRot, LocalPos, FVector::OneVector);
 		const FTransform InstanceLocalTransform = MeshLocalTransform * WallFrameTransform;
-		WallInstancedMesh->AddInstance(InstanceLocalTransform, false);
+		return DestISM->AddInstance(InstanceLocalTransform, false);
 	};
 
 	// 4 non-overlapping corner pillars strictly filling [+-DoorOffset, +-(DoorOffset + WallThickness)]
+	// Corner order: [0:NE (+X,+Y)], [1:NW (-X,+Y)], [2:SE (+X,-Y)], [3:SW (-X,-Y)]
 	const FVector PillarDimensions(EffectiveWallThickness, EffectiveWallThickness, EffectiveWallHeight);
-	AddSizedWallInstance(FVector(WallCenterDist,  WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	AddSizedWallInstance(FVector(-WallCenterDist, WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	AddSizedWallInstance(FVector(WallCenterDist, -WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	AddSizedWallInstance(FVector(-WallCenterDist,-WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerPillarInstanceIndices[0] = AddSizedWallInstance(FVector(WallCenterDist,  WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerPillarInstanceIndices[1] = AddSizedWallInstance(FVector(-WallCenterDist, WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerPillarInstanceIndices[2] = AddSizedWallInstance(FVector(WallCenterDist, -WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerPillarInstanceIndices[3] = AddSizedWallInstance(FVector(-WallCenterDist,-WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
 
 	auto AddBoundaryInstances = [&](uint8 DirectionBit, const FVector& OutwardDir, const FVector& LateralDir, const FRotator& FaceRot)
 	{
+		const int32 DirIdx = EFCDungeonDoor::DirectionBitToIndex(DirectionBit);
 		const FVector WallCenter = OutwardDir * WallCenterDist;
 
 		if (DoorMask & DirectionBit)
@@ -855,15 +1132,24 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 			{
 				const float SideCenterOffset = (OpeningWidth + SideSegmentLength) * 0.5f;
 				const FVector SideDimensions(EffectiveWallThickness, SideSegmentLength, EffectiveWallHeight);
-				AddSizedWallInstance(WallCenter - LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
-				AddSizedWallInstance(WallCenter + LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				const int32 LeftIdx = AddSizedWallInstance(WallCenter - LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				const int32 RightIdx = AddSizedWallInstance(WallCenter + LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				if (DirIdx >= 0 && DirIdx < 4)
+				{
+					if (LeftIdx != INDEX_NONE) { DirectionWallInstanceIndices[DirIdx].Add(LeftIdx); }
+					if (RightIdx != INDEX_NONE) { DirectionWallInstanceIndices[DirIdx].Add(RightIdx); }
+				}
 			}
 
-			// Header/lintel wall above the doorway opening
+			// Header/lintel wall above the doorway opening (kept in separate ISM so top-down mode can hide it cleanly)
 			if (LintelHeight > KINDA_SMALL_NUMBER)
 			{
 				const FVector LintelDimensions(EffectiveWallThickness, OpeningWidth, LintelHeight);
-				AddSizedWallInstance(WallCenter, FaceRot, LintelDimensions, LintelBottomZ);
+				const int32 LintelIdx = AddSizedWallInstance(WallCenter, FaceRot, LintelDimensions, LintelBottomZ, DoorLintelInstancedMesh.Get());
+				if (DirIdx >= 0 && DirIdx < 4 && LintelIdx != INDEX_NONE)
+				{
+					DirectionLintelInstanceIndices[DirIdx].Add(LintelIdx);
+				}
 			}
 		}
 		else if (SecretDoorMask & DirectionBit)
@@ -874,7 +1160,11 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 		{
 			// Non-door direction: solid wall strictly between corner pillars
 			const FVector WallDimensions(EffectiveWallThickness, RoomSpan, EffectiveWallHeight);
-			AddSizedWallInstance(WallCenter, FaceRot, WallDimensions, 0.0f);
+			const int32 WallIdx = AddSizedWallInstance(WallCenter, FaceRot, WallDimensions, 0.0f);
+			if (DirIdx >= 0 && DirIdx < 4 && WallIdx != INDEX_NONE)
+			{
+				DirectionWallInstanceIndices[DirIdx].Add(WallIdx);
+			}
 		}
 	};
 
@@ -882,6 +1172,14 @@ void AFCRoomBase::RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask)
 	AddBoundaryInstances(EFCDungeonDoor::South, FVector(0.0f, -1.0f, 0.0f), FVector( 1.0f,  0.0f, 0.0f), FRotator(0.0f, -90.0f, 0.0f));
 	AddBoundaryInstances(EFCDungeonDoor::East,  FVector( 1.0f, 0.0f, 0.0f), FVector( 0.0f,  1.0f, 0.0f), FRotator(0.0f,   0.0f, 0.0f));
 	AddBoundaryInstances(EFCDungeonDoor::West,  FVector(-1.0f, 0.0f, 0.0f), FVector( 0.0f, -1.0f, 0.0f), FRotator(0.0f, 180.0f, 0.0f));
+
+	ApplyWallOpacitiesToVisuals(true);
+
+	if (DoorLintelInstancedMesh)
+	{
+		DoorLintelInstancedMesh->SetHiddenInGame(bCeilingHiddenForTopDown);
+		DoorLintelInstancedMesh->SetVisibility(!bCeilingHiddenForTopDown, false);
+	}
 }
 
 void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
@@ -970,6 +1268,12 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 		}
 	}
 	SpawnedWalls.Empty();
+	SpawnedLintelWalls.Empty();
+	for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+	{
+		DirectionSpawnedWalls[DirIdx].Reset();
+		CornerSpawnedWalls[DirIdx].Reset();
+	}
 
 	TSubclassOf<AFCDoorBase> DoorClassToSpawn = DefaultDoorClass ? DefaultDoorClass : TSubclassOf<AFCDoorBase>(AFCDoorBase::StaticClass());
 	TSubclassOf<AFCWallBase> WallClassToSpawn = DefaultWallClass ? DefaultWallClass : TSubclassOf<AFCWallBase>(AFCWallBase::StaticClass());
@@ -982,11 +1286,11 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 	const float LintelBottomZ = FloorThickness + DoorOpeningHeight;
 	const float LintelHeight = FMath::Max(0.0f, EffectiveWallHeight - LintelBottomZ);
 
-	auto SpawnSizedWall = [&](const FVector& LocalPos, const FRotator& LocalRot, const FVector& Dimensions, float BaseZOffset)
+	auto SpawnSizedWall = [&](const FVector& LocalPos, const FRotator& LocalRot, const FVector& Dimensions, float BaseZOffset, bool bIsLintel = false) -> AFCWallBase*
 	{
 		if (Dimensions.X <= KINDA_SMALL_NUMBER || Dimensions.Y <= KINDA_SMALL_NUMBER || Dimensions.Z <= KINDA_SMALL_NUMBER)
 		{
-			return;
+			return nullptr;
 		}
 
 		const FTransform WorldTransform = FTransform(LocalRot, LocalPos, FVector::OneVector) * ActorWorldTransform;
@@ -1002,18 +1306,25 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 			NewWall->SetWallDimensions(Dimensions, BaseZOffset);
 			UGameplayStatics::FinishSpawningActor(NewWall, WorldTransform);
 			SpawnedWalls.Add(NewWall);
+			if (bIsLintel)
+			{
+				SpawnedLintelWalls.Add(NewWall);
+				NewWall->SetActorHiddenInGame(bCeilingHiddenForTopDown || !bIsVisuallyActive);
+			}
 		}
+		return NewWall;
 	};
 
 	// Spawn 4 non-overlapping corner pillars strictly filling [+-DoorOffset, +-(DoorOffset + WallThickness)]
 	const FVector PillarDimensions(EffectiveWallThickness, EffectiveWallThickness, EffectiveWallHeight);
-	SpawnSizedWall(FVector(WallCenterDist,  WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	SpawnSizedWall(FVector(-WallCenterDist, WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	SpawnSizedWall(FVector(WallCenterDist, -WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
-	SpawnSizedWall(FVector(-WallCenterDist,-WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerSpawnedWalls[0] = SpawnSizedWall(FVector(WallCenterDist,  WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerSpawnedWalls[1] = SpawnSizedWall(FVector(-WallCenterDist, WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerSpawnedWalls[2] = SpawnSizedWall(FVector(WallCenterDist, -WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
+	CornerSpawnedWalls[3] = SpawnSizedWall(FVector(-WallCenterDist,-WallCenterDist, 0.0f), FRotator::ZeroRotator, PillarDimensions, 0.0f);
 
 	auto SpawnBoundary = [&](uint8 DirectionBit, const FVector& OutwardDir, const FVector& LateralDir, const FRotator& FaceRot)
 	{
+		const int32 DirIdx = EFCDungeonDoor::DirectionBitToIndex(DirectionBit);
 		const FVector WallCenter = OutwardDir * WallCenterDist;
 
 		if (DoorMask & DirectionBit)
@@ -1040,15 +1351,24 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 			{
 				const float SideCenterOffset = (OpeningWidth + SideSegmentLength) * 0.5f;
 				const FVector SideDimensions(EffectiveWallThickness, SideSegmentLength, EffectiveWallHeight);
-				SpawnSizedWall(WallCenter - LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
-				SpawnSizedWall(WallCenter + LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				AFCWallBase* LeftWall = SpawnSizedWall(WallCenter - LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				AFCWallBase* RightWall = SpawnSizedWall(WallCenter + LateralDir * SideCenterOffset, FaceRot, SideDimensions, 0.0f);
+				if (DirIdx >= 0 && DirIdx < 4)
+				{
+					if (LeftWall) { DirectionSpawnedWalls[DirIdx].Add(LeftWall); }
+					if (RightWall) { DirectionSpawnedWalls[DirIdx].Add(RightWall); }
+				}
 			}
 
 			// Header/lintel wall above the doorway opening
 			if (LintelHeight > KINDA_SMALL_NUMBER)
 			{
 				const FVector LintelDimensions(EffectiveWallThickness, OpeningWidth, LintelHeight);
-				SpawnSizedWall(WallCenter, FaceRot, LintelDimensions, LintelBottomZ);
+				AFCWallBase* LintelWall = SpawnSizedWall(WallCenter, FaceRot, LintelDimensions, LintelBottomZ, true);
+				if (DirIdx >= 0 && DirIdx < 4 && LintelWall)
+				{
+					DirectionSpawnedWalls[DirIdx].Add(LintelWall);
+				}
 			}
 
 			if (!bManageDoorsExternally)
@@ -1073,7 +1393,11 @@ void AFCRoomBase::OnSetupDoorsAndWalls_Implementation(uint8 DoorMask)
 		{
 			// Non-door direction: spawn standard solid wall strictly between corner pillars
 			const FVector WallDimensions(EffectiveWallThickness, RoomSpan, EffectiveWallHeight);
-			SpawnSizedWall(WallCenter, FaceRot, WallDimensions, 0.0f);
+			AFCWallBase* SolidWall = SpawnSizedWall(WallCenter, FaceRot, WallDimensions, 0.0f);
+			if (DirIdx >= 0 && DirIdx < 4 && SolidWall)
+			{
+				DirectionSpawnedWalls[DirIdx].Add(SolidWall);
+			}
 		}
 	};
 

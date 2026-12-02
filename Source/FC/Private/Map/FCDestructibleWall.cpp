@@ -62,6 +62,7 @@ AFCDestructibleWall::AFCDestructibleWall()
 	IntactWallMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("IntactWallMesh"));
 	IntactWallMesh->SetupAttachment(SceneRoot);
 	IntactWallMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	IntactWallMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
 	PassageFloorMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PassageFloorMesh"));
 	PassageFloorMesh->SetupAttachment(SceneRoot);

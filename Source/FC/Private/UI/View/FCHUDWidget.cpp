@@ -200,7 +200,22 @@ void UFCHUDWidget::UpdateCardAimDisplay(const FFCCardAimDisplayData& InAimData)
 
 void UFCHUDWidget::ClearCardAimDisplay()
 {
-	UpdateCardAimDisplay(FFCCardAimDisplayData());
+	const bool bStateChanged =
+		CardAimDisplayData.bIsAiming ||
+		CardAimDisplayData.bHasLockedTarget ||
+		CardAimDisplayData.bIsAligned;
+
+	CardAimDisplayData.ResetForFrame();
+
+	if (AimReticleWidget)
+	{
+		AimReticleWidget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+
+	if (bStateChanged)
+	{
+		OnCardAimStateChanged(false, false, false);
+	}
 }
 
 int32 UFCHUDWidget::NativePaint(

@@ -64,10 +64,12 @@ AFCDoorBase::AFCDoorBase()
 	DoorFrameMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("DoorFrameMesh"));
 	DoorFrameMesh->SetupAttachment(SceneRoot);
 	DoorFrameMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	DoorFrameMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
 	DoorMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("DoorMesh"));
 	DoorMesh->SetupAttachment(SceneRoot);
 	DoorMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	DoorMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
 	PassageFloorMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PassageFloorMesh"));
 	PassageFloorMesh->SetupAttachment(SceneRoot);
@@ -312,6 +314,33 @@ void AFCDoorBase::SetOcclusionCurtainActive(bool bActive)
 		const bool bShowCurtain = bOcclusionCurtainActive && bIsOpen && !bIsLocked;
 		OcclusionCurtainMesh->SetVisibility(bShowCurtain);
 	}
+}
+
+void AFCDoorBase::SetCameraFadeOpacity(float InOpacity)
+{
+	const float ClampedOpacity = FMath::Clamp(InOpacity, 0.0f, 1.0f);
+	if (FMath::IsNearlyEqual(CameraFadeOpacity, ClampedOpacity, 0.002f))
+	{
+		return;
+	}
+
+	CameraFadeOpacity = ClampedOpacity;
+	const float FadeAmount = 1.0f - CameraFadeOpacity;
+	const bool bHideMesh = CameraFadeOpacity <= 0.05f;
+
+	auto ApplyFadeToComp = [FadeAmount, bHideMesh](UStaticMeshComponent* Comp)
+	{
+		if (!Comp)
+		{
+			return;
+		}
+		Comp->SetCustomPrimitiveDataFloat(0, FadeAmount);
+		Comp->SetHiddenInGame(bHideMesh);
+	};
+
+	ApplyFadeToComp(DoorFrameMesh);
+	ApplyFadeToComp(DoorMesh);
+	ApplyFadeToComp(OcclusionCurtainMesh);
 }
 
 void AFCDoorBase::OnPlayLockEffect_Implementation(bool bLocked)

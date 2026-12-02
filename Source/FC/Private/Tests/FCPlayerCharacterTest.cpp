@@ -262,6 +262,21 @@ bool FFCPlayerCharacterTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("HUDViewModel bHasLockedAimTarget should clear"), HudVM->bHasLockedAimTarget);
 			TestFalse(TEXT("HUDViewModel bIsAimAligned should clear"), HudVM->bIsAimAligned);
 		}
+
+		// Verify aim display payload ResetForFrame clears all state cleanly
+		FFCCardAimDisplayData AimData;
+		AimData.bIsAiming = true;
+		AimData.bIsFirstPerson = true;
+		AimData.bHasLockedTarget = true;
+		AimData.bTargetOnScreen = true;
+		AimData.TargetWidgetPos = FVector2D(150.0f, 400.0f);
+
+		AimData.ResetForFrame();
+		TestFalse(TEXT("ResetForFrame must clear bIsAiming"), AimData.bIsAiming);
+		TestFalse(TEXT("ResetForFrame must clear bIsFirstPerson"), AimData.bIsFirstPerson);
+		TestFalse(TEXT("ResetForFrame must clear bHasLockedTarget"), AimData.bHasLockedTarget);
+		TestFalse(TEXT("ResetForFrame must clear bTargetOnScreen"), AimData.bTargetOnScreen);
+		TestTrue(TEXT("ResetForFrame must clear TargetWidgetPos"), AimData.TargetWidgetPos.IsZero());
 	}
 
 	return true;

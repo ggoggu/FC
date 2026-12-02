@@ -177,8 +177,8 @@ FTransform UFCGA_SpawnProjectile::GetLaunchTransform(const FGameplayAbilityActor
 		}
 		else
 		{
-			// Player projectile cards launch strictly along current character facing Yaw (no snap rotation)
-			// while compensating vertical elevation (Pitch) for targets/slopes within the forward cone
+			// Player projectile cards keep caster Yaw for out-of-cone targets (no backward/sideways snap)
+			// while aiming both Yaw and Pitch toward targets/cursor points inside the forward FOV cone (+/- 60 deg)
 			SpawnRotation.Pitch = 0.0f;
 			SpawnRotation.Roll = 0.0f;
 
@@ -189,8 +189,9 @@ FTransform UFCGA_SpawnProjectile::GetLaunchTransform(const FGameplayAbilityActor
 			if (!Forward2D.IsNearlyZero() && !ToTarget2D.IsNearlyZero() && HorizontalDist > 10.0f)
 			{
 				const float ForwardDot = FVector::DotProduct(Forward2D, ToTarget2D);
-				if (ForwardDot >= 0.7071f)
+				if (ForwardDot >= 0.5f)
 				{
+					SpawnRotation.Yaw = ToTarget2D.Rotation().Yaw;
 					const float PitchDeg = FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Z, HorizontalDist));
 					SpawnRotation.Pitch = FMath::Clamp(PitchDeg, -35.0f, 35.0f);
 				}

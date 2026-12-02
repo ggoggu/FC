@@ -94,4 +94,20 @@ public:
 	/** Optional material override for the outer-room mask planes in top-down mode (defaults to solid black) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|TopDown", meta = (EditCondition = "bRoomBoundedTopDown"))
 	TObjectPtr<UMaterialInterface> TopDownOuterMaskMaterial = nullptr;
+
+	/** If true, walls between the camera and player (in the camera's viewing direction) smoothly fade transparent so the room interior stays visible */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|WallFade")
+	bool bEnableWallOcclusionFade = true;
+
+	/** Target opacity for occluded walls (0.0 = completely transparent, 1.0 = opaque) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|WallFade", meta = (EditCondition = "bEnableWallOcclusionFade", ClampMin = "0.0", ClampMax = "1.0"))
+	float WallFadeTargetOpacity = 0.0f;
+
+	/** Interpolation speed for fading occluded walls in and out */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|WallFade", meta = (EditCondition = "bEnableWallOcclusionFade", ClampMin = "0.5"))
+	float WallFadeInterpSpeed = 12.0f;
+
+	/** Sphere sweep radius (cm) used when tracing from camera to player for interior occluding walls */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|WallFade", meta = (EditCondition = "bEnableWallOcclusionFade", ClampMin = "1.0"))
+	float WallFadeTraceRadius = 35.0f;
 };

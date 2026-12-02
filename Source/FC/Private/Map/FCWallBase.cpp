@@ -16,6 +16,7 @@ AFCWallBase::AFCWallBase()
 	WallMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WallMesh"));
 	WallMesh->SetupAttachment(SceneRoot);
 	WallMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	WallMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 }
 
 void AFCWallBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

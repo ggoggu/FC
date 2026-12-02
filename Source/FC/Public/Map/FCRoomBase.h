@@ -86,6 +86,7 @@ public:
 
 	UBoxComponent* GetRoomBoundsTrigger() const { return RoomBoundsTrigger; }
 	UInstancedStaticMeshComponent* GetWallInstancedMeshComponent() const { return WallInstancedMesh; }
+	UInstancedStaticMeshComponent* GetDoorLintelInstancedMeshComponent() const { return DoorLintelInstancedMesh; }
 
 	UFUNCTION(BlueprintPure, Category = "FC|Room|Walls")
 	bool IsUsingInstancedWalls() const { return bUseInstancedWalls; }
@@ -103,6 +104,21 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
 	bool IsCeilingHiddenForTopDown() const { return bCeilingHiddenForTopDown; }
+
+	/** Client-side presentation fade for a single cardinal perimeter wall (1.0 = opaque, 0.0 = completely transparent). */
+	UFUNCTION(BlueprintCallable, Category = "FC|Room|Visibility")
+	void SetWallDirectionOpacity(uint8 DirectionBit, float Opacity);
+
+	/** Client-side presentation fade for all 4 cardinal perimeter walls simultaneously (1.0 = opaque, 0.0 = completely transparent). */
+	UFUNCTION(BlueprintCallable, Category = "FC|Room|Visibility")
+	void SetAllWallDirectionOpacities(float NorthOpacity, float SouthOpacity, float EastOpacity, float WestOpacity);
+
+	/** Restores all 4 perimeter walls, corner pillars, doors, and secret walls to fully opaque (1.0). */
+	UFUNCTION(BlueprintCallable, Category = "FC|Room|Visibility")
+	void ResetAllWallOpacities();
+
+	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
+	float GetWallDirectionOpacity(uint8 DirectionBit) const;
 
 	/** Registers a floor hazard zone owned by this room so it hibernates while no players occupy the room (Server authoritative). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Room|Optimization")
@@ -257,9 +273,13 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
 	TObjectPtr<UBoxComponent> RoomBoundsTrigger;
 
-	/** Consolidated instanced static mesh rendering all static perimeter walls, pillars, flanking segments, and lintels in 1 draw call with 0 replicated wall actors. */
+	/** Consolidated instanced static mesh rendering all static perimeter walls, pillars, and flanking segments in 1 draw call with 0 replicated wall actors. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
 	TObjectPtr<UInstancedStaticMeshComponent> WallInstancedMesh;
+
+	/** Separate instanced static mesh for doorway lintel headers above openings so top-down mode can hide them without altering collision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FC|Components")
+	TObjectPtr<UInstancedStaticMeshComponent> DoorLintelInstancedMesh;
 
 	// Modular Assets Classes
 	UPROPERTY(EditDefaultsOnly, Category = "FC|Room|Classes")
@@ -351,9 +371,14 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "FC|Room|Doors")
 	TArray<TObjectPtr<AFCWallBase>> SpawnedWalls;
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AFCWallBase>> SpawnedLintelWalls;
+
 private:
 	void ApplyTriggerBoundaryInset();
 	void RebuildInstancedWalls(uint8 DoorMask, uint8 SecretDoorMask);
+	void ApplyWallOpacitiesToVisuals(bool bForceUpdate = false);
+	int32 ResolveDirectionIndexFromLocation(const FVector& WorldLocation) const;
 	void UpdateRoomPropSimulation();
 	float GetOpeningWidthForDirection(uint8 DirectionBit) const;
 
@@ -364,4 +389,20 @@ private:
 	bool bTriggerInsetApplied = false;
 	bool bIsVisuallyActive = true;
 	bool bCeilingHiddenForTopDown = false;
+
+	/** Client-side per-direction wall opacity cache [0:North, 1:South, 2:East, 3:West] (1.0 = opaque, 0.0 = transparent). */
+	float DirectionWallOpacities[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+	/** Cached WallInstancedMesh instance indices grouped by direction [0:North, 1:South, 2:East, 3:West]. */
+	TArray<int32> DirectionWallInstanceIndices[4];
+
+	/** Cached DoorLintelInstancedMesh instance indices grouped by direction [0:North, 1:South, 2:East, 3:West]. */
+	TArray<int32> DirectionLintelInstanceIndices[4];
+
+	/** Cached WallInstancedMesh corner pillar indices [0:NE, 1:NW, 2:SE, 3:SW]. */
+	int32 CornerPillarInstanceIndices[4] = { INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE };
+
+	/** Cached legacy AFCWallBase actors grouped by direction [0:North, 1:South, 2:East, 3:West] and corners [0:NE, 1:NW, 2:SE, 3:SW]. */
+	TArray<TWeakObjectPtr<AFCWallBase>> DirectionSpawnedWalls[4];
+	TWeakObjectPtr<AFCWallBase> CornerSpawnedWalls[4];
 };

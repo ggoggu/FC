@@ -87,6 +87,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera")
 	UFCCameraModeDataAsset* GetEffectiveCameraMode() const { return ResolveEffectiveCameraMode(); }
 
+	/** Computes the full outer room half-extent (DoorOffset + WallThickness) and WallHeight for top-down framing and masking */
+	static FVector ComputeTopDownRoomOuterExtent(const AFCRoomBase* Room);
+
+	/** Computes spring arm length so the full room extent (including perimeter walls and doorways) stays inside the viewport */
+	float ComputeClampedTopDownArmLength(const UFCCameraModeDataAsset* ModeAsset, const FVector& RoomExtent, float AspectRatioOverride = 0.0f) const;
+
+	/** Computes which cardinal walls (EFCDungeonDoor bitmask) of Room lie between CameraWorldLoc and TargetWorldLoc */
+	static uint8 ComputeOccludingWallMask(const AFCRoomBase* Room, const FVector& CameraWorldLoc, const FVector& TargetWorldLoc, float NearWallMargin = 40.0f);
+
 	/** Default shoulder view mode asset */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Camera|Defaults")
 	TObjectPtr<UFCCameraModeDataAsset> DefaultShoulderMode;
@@ -109,6 +118,9 @@ protected:
 	/** Updates character rotation orientation, mesh visibility, and spring arm collision */
 	void ApplyDiscreteModeSettings(UFCCameraModeDataAsset* ModeAsset);
 
+	/** Toggles OwnerNoSee across the character mesh, all child primitives (e.g. MetaHuman face/grooms), and attached actors */
+	void ApplyOwnerMeshVisibility(bool bHideMesh);
+
 	/** Begins blending from current camera values to target mode values */
 	void StartBlendToMode(UFCCameraModeDataAsset* TargetMode, float Duration);
 
@@ -121,8 +133,11 @@ protected:
 	/** Restores ceiling visibility on the currently tracked top-down room */
 	void ClearTopDownRoomState();
 
-	/** Computes max spring arm length so the camera frustum stays within RoomExtent */
-	float ComputeClampedTopDownArmLength(const UFCCameraModeDataAsset* ModeAsset, const FVector& RoomExtent) const;
+	/** Updates client-local transparency on room perimeter walls and interior occluding cover between camera and player */
+	void UpdateWallOcclusionFade(float DeltaTime);
+
+	/** Restores all faded room walls and interior occluders back to opaque (1.0) */
+	void ClearWallOcclusionFade();
 
 private:
 	UPROPERTY(Transient)
@@ -169,4 +184,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> DefaultBlackMaskMaterial;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AFCRoomBase> ActiveWallFadeRoom;
+
+	/** Current smoothed opacity per room wall direction [0:North, 1:South, 2:East, 3:West] */
+	float CurrentWallDirectionOpacities[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+	/** Interior wall/cover components currently faded via camera-to-player sweep trace -> current opacity */
+	TMap<TWeakObjectPtr<UStaticMeshComponent>, float> FadedInteriorMeshes;
 };

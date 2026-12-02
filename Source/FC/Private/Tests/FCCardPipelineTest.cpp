@@ -261,6 +261,18 @@ bool FFCCardPipelineTest::RunTest(const FString& Parameters)
 				LaunchXform.Rotator().Pitch > 5.0f && LaunchXform.Rotator().Pitch <= 35.0f);
 		}
 
+		// Case C: Off-center target within forward +/- 60 deg FOV cone -> Yaw aims toward target
+		{
+			FGameplayEventData EventData;
+			FFCCardAbilityTargetData* ForwardConeData = new FFCCardAbilityTargetData();
+			ForwardConeData->AimLocation = FVector(1000.0f, 500.0f, 100.0f);
+			EventData.TargetData.Add(ForwardConeData);
+
+			const FTransform LaunchXform = Accessor->EvalLaunchTransform(&ActorInfo, &EventData);
+			TestTrue(TEXT("Player launch Yaw must aim toward off-center target inside forward cone"),
+				LaunchXform.Rotator().Yaw > 15.0f && LaunchXform.Rotator().Yaw < 35.0f);
+		}
+
 		CardSubsystem->Deinitialize();
 	}
 

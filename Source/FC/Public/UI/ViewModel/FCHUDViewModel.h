@@ -47,6 +47,21 @@ struct FC_API FFCCardAimDisplayData
 
 	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
 	FVector2D TargetWidgetPos = FVector2D::ZeroVector;
+
+	/** Resets all fields for reuse without allocating a new struct */
+	void ResetForFrame()
+	{
+		bIsAiming = false;
+		bHasLockedTarget = false;
+		bIsAligned = false;
+		bIsFirstPerson = false;
+		bOriginOnScreen = false;
+		bForwardEndOnScreen = false;
+		bTargetOnScreen = false;
+		AimOriginWidgetPos = FVector2D::ZeroVector;
+		ForwardEndWidgetPos = FVector2D::ZeroVector;
+		TargetWidgetPos = FVector2D::ZeroVector;
+	}
 };
 
 /**

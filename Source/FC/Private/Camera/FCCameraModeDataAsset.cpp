@@ -15,4 +15,8 @@ UFCCameraModeDataAsset::UFCCameraModeDataAsset()
 	bOrientRotationToMovement = true;
 	bHideCharacterMesh = false;
 	BlendTime = 0.3f;
+	bEnableWallOcclusionFade = true;
+	WallFadeTargetOpacity = 0.0f;
+	WallFadeInterpSpeed = 12.0f;
+	WallFadeTraceRadius = 35.0f;
 }

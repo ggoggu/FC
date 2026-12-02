@@ -19,6 +19,11 @@
 #include "Data/Card/FCCardSubsystem.h"
 #include "Card/Policies/FCCardTargetPolicyBase.h"
 #include "Gameplay/FCCardPickupActor.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "CollisionQueryParams.h"
 #include "Engine/World.h"
 
 AFCPlayerController::AFCPlayerController()
@@ -31,6 +36,8 @@ AFCPlayerController::AFCPlayerController()
 	HUDPresenterComponent = CreateDefaultSubobject<UFCHUDPresenterComponent>(TEXT("HUDPresenterComponent"));
 	CardTargetingComponent = CreateDefaultSubobject<UFCCardTargetingComponent>(TEXT("CardTargetingComponent"));
 }
+
+AFCPlayerController::~AFCPlayerController() = default;
 
 void AFCPlayerController::BeginPlay()
 {
@@ -110,6 +117,7 @@ void AFCPlayerController::OnUnPossess()
 void AFCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	EndCardAiming();
+	DestroyFirstPersonGroundArrow();
 	if (HUDPresenterComponent)
 	{
 		HUDPresenterComponent->UnbindAttributeListeners(StatusPresenterComponent);
@@ -278,6 +286,7 @@ void AFCPlayerController::BeginCardAiming(const UFCCardDataAsset* CardAsset)
 void AFCPlayerController::EndCardAiming()
 {
 	ActiveAimingCard.Reset();
+	HideFirstPersonGroundArrow();
 
 	if (AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn()))
 	{
@@ -330,8 +339,13 @@ bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardA
 		}
 	}
 
-	// Build DPI-aware HUD aiming overlay snapshot from the same single target query
-	FFCCardAimDisplayData AimData;
+	// Build DPI-aware HUD aiming overlay snapshot from the same single target query (reusing cached buffers)
+	if (!CachedAimDisplayData)
+	{
+		CachedAimDisplayData = MakeUnique<FFCCardAimDisplayData>();
+	}
+	FFCCardAimDisplayData& AimData = *CachedAimDisplayData;
+	AimData.ResetForFrame();
 	AimData.bIsAiming = true;
 	AimData.bHasLockedTarget = bHasLockedTarget;
 	AimData.bIsFirstPerson = PlayerChar->GetCameraModeComponent() && PlayerChar->GetCameraModeComponent()->IsFirstPerson();
@@ -369,6 +383,20 @@ bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardA
 		AimData.bTargetOnScreen = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(this, TargetWorldPos, AimData.TargetWidgetPos, true);
 	}
 
+	if (AimData.bIsFirstPerson)
+	{
+		UpdateFirstPersonGroundArrow(
+			PlayerChar,
+			TargetWorldPos,
+			TargetInfo.TargetActor.Get(),
+			AimData.bHasLockedTarget,
+			AimData.bIsAligned);
+	}
+	else
+	{
+		HideFirstPersonGroundArrow();
+	}
+
 	if (UFCHUDWidget* ActiveHUD = GetHUDWidget())
 	{
 		ActiveHUD->UpdateCardAimDisplay(AimData);
@@ -380,6 +408,194 @@ bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardA
 	}
 
 	return bComputedYaw;
+}
+
+void AFCPlayerController::UpdateFirstPersonGroundArrow(
+	const AFCPlayerCharacter* PlayerChar,
+	const FVector& TargetWorldPos,
+	const AActor* LockedTargetActor,
+	bool bHasLockedTarget,
+	bool bIsAligned)
+{
+	if (!IsLocalPlayerController() || !PlayerChar)
+	{
+		HideFirstPersonGroundArrow();
+		return;
+	}
+
+	const FVector Forward2D = PlayerChar->GetActorForwardVector().GetSafeNormal2D();
+	if (Forward2D.IsNearlyZero())
+	{
+		HideFirstPersonGroundArrow();
+		return;
+	}
+
+	const FVector PlayerLoc = PlayerChar->GetActorLocation();
+
+	// Point arrow toward target/cursor direction inside the forward +/- 60 deg cone (matches FCGA_SpawnProjectile)
+	FVector AimDir2D = Forward2D;
+	if (!TargetWorldPos.IsZero())
+	{
+		const FVector CandidateDir = (TargetWorldPos - PlayerLoc).GetSafeNormal2D();
+		if (!CandidateDir.IsNearlyZero() && FVector::DotProduct(Forward2D, CandidateDir) >= 0.5f)
+		{
+			AimDir2D = CandidateDir;
+		}
+	}
+
+	float HalfHeight = 88.0f;
+	if (const UCapsuleComponent* Capsule = PlayerChar->GetCapsuleComponent())
+	{
+		HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	}
+
+	const float StartGroundZ = PlayerLoc.Z - HalfHeight + GroundAimZOffset;
+	const float MaxLength = FMath::Max(GroundAimStartOffset + GroundAimMinVisibleLength + 20.0f, GroundAimMaxLength);
+	float EffectiveLength = MaxLength;
+
+	const UWorld* World = GetWorld();
+	if (World)
+	{
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CardAimGroundWallClip), false);
+		TraceParams.AddIgnoredActor(PlayerChar);
+
+		// Trace 1: Clip against walls or obstacles along AimDir2D at waist height
+		const FVector WallTraceStart(PlayerLoc.X, PlayerLoc.Y, PlayerLoc.Z);
+		const FVector WallTraceEnd = WallTraceStart + AimDir2D * MaxLength;
+		FHitResult WallHit;
+		if (World->LineTraceSingleByChannel(WallHit, WallTraceStart, WallTraceEnd, ECC_Visibility, TraceParams) && WallHit.bBlockingHit)
+		{
+			const float HitDist2D = FVector::Dist2D(PlayerLoc, WallHit.ImpactPoint);
+			EffectiveLength = FMath::Min(EffectiveLength, HitDist2D - GroundAimWallMargin);
+		}
+	}
+
+	if (LockedTargetActor && !TargetWorldPos.IsZero())
+	{
+		const float TargetDist2D = FVector::Dist2D(PlayerLoc, TargetWorldPos);
+		EffectiveLength = FMath::Min(EffectiveLength, TargetDist2D - GroundAimWallMargin);
+	}
+
+	// Hide completely when blocked right in front of a wall or obstacle
+	const float StripLength = EffectiveLength - GroundAimStartOffset;
+	if (StripLength < GroundAimMinVisibleLength)
+	{
+		HideFirstPersonGroundArrow();
+		return;
+	}
+
+	// Trace 2: Sample walkable floor height slightly ahead of the end point so wall tops never lift the arrow
+	float EndGroundZ = StartGroundZ;
+	if (World)
+	{
+		FCollisionQueryParams GroundParams(SCENE_QUERY_STAT(CardAimGroundHeight), false);
+		GroundParams.AddIgnoredActor(PlayerChar);
+		if (LockedTargetActor)
+		{
+			GroundParams.AddIgnoredActor(LockedTargetActor);
+		}
+
+		const float SampleDist = FMath::Max(GroundAimStartOffset, EffectiveLength - 10.0f);
+		const FVector EndXY = PlayerLoc + AimDir2D * SampleDist;
+		const FVector DownStart(EndXY.X, EndXY.Y, PlayerLoc.Z + 60.0f);
+		const FVector DownEnd(EndXY.X, EndXY.Y, PlayerLoc.Z - HalfHeight - 250.0f);
+		FHitResult GroundHit;
+		if (World->LineTraceSingleByChannel(GroundHit, DownStart, DownEnd, ECC_Visibility, GroundParams)
+			&& GroundHit.bBlockingHit
+			&& GroundHit.ImpactNormal.Z > 0.5f)
+		{
+			EndGroundZ = GroundHit.ImpactPoint.Z + GroundAimZOffset;
+		}
+	}
+
+	// Lazily create client-only 3D ground arrow mesh component (never replicated, Depth-Tested)
+	if (!GroundArrowMeshComponent)
+	{
+		UStaticMesh* MeshToUse = GroundArrowMesh.Get();
+		if (!MeshToUse)
+		{
+			MeshToUse = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+		}
+
+		UMaterialInterface* MatToUse = GroundArrowMaterial.Get();
+		if (!MatToUse)
+		{
+			MatToUse = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Combat/Materials/M_CardAimGroundArrow.M_CardAimGroundArrow"));
+		}
+
+		if (!MeshToUse || !MatToUse)
+		{
+			return;
+		}
+
+		GroundArrowMeshComponent = NewObject<UStaticMeshComponent>(this, TEXT("CardAimGroundArrowMesh"));
+		if (!GroundArrowMeshComponent)
+		{
+			return;
+		}
+
+		GroundArrowMeshComponent->SetStaticMesh(MeshToUse);
+		GroundArrowMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		GroundArrowMeshComponent->SetGenerateOverlapEvents(false);
+		GroundArrowMeshComponent->SetCastShadow(false);
+		GroundArrowMeshComponent->bReceivesDecals = false;
+		GroundArrowMeshComponent->SetCanEverAffectNavigation(false);
+		GroundArrowMeshComponent->SetUsingAbsoluteLocation(true);
+		GroundArrowMeshComponent->SetUsingAbsoluteRotation(true);
+		GroundArrowMeshComponent->SetUsingAbsoluteScale(true);
+		GroundArrowMeshComponent->RegisterComponent();
+
+		GroundArrowMID = GroundArrowMeshComponent->CreateAndSetMaterialInstanceDynamicFromMaterial(0, MatToUse);
+	}
+
+	const float MidDist = GroundAimStartOffset + (StripLength * 0.5f);
+	const float MidZ = 0.5f * (StartGroundZ + EndGroundZ);
+	const FVector StripCenter(
+		PlayerLoc.X + AimDir2D.X * MidDist,
+		PlayerLoc.Y + AimDir2D.Y * MidDist,
+		MidZ);
+
+	const float SlopePitch = FMath::Clamp(
+		FMath::RadiansToDegrees(FMath::Atan2(EndGroundZ - StartGroundZ, StripLength)),
+		-35.0f,
+		35.0f);
+	const FRotator StripRotation(SlopePitch, AimDir2D.Rotation().Yaw, 0.0f);
+	const FVector StripScale(StripLength / 100.0f, GroundAimWidth / 100.0f, 1.0f);
+
+	GroundArrowMeshComponent->SetWorldLocationAndRotation(StripCenter, StripRotation);
+	GroundArrowMeshComponent->SetWorldScale3D(StripScale);
+
+	if (GroundArrowMID)
+	{
+		const FLinearColor ActiveColor = bHasLockedTarget
+			? GroundArrowLockedColor
+			: (bIsAligned ? GroundArrowAlignedColor : GroundArrowDefaultColor);
+		GroundArrowMID->SetVectorParameterValue(TEXT("Color"), ActiveColor);
+		GroundArrowMID->SetScalarParameterValue(TEXT("LengthMeters"), StripLength / 100.0f);
+	}
+
+	if (!GroundArrowMeshComponent->IsVisible())
+	{
+		GroundArrowMeshComponent->SetVisibility(true);
+	}
+}
+
+void AFCPlayerController::HideFirstPersonGroundArrow()
+{
+	if (GroundArrowMeshComponent && GroundArrowMeshComponent->IsVisible())
+	{
+		GroundArrowMeshComponent->SetVisibility(false);
+	}
+}
+
+void AFCPlayerController::DestroyFirstPersonGroundArrow()
+{
+	if (GroundArrowMeshComponent)
+	{
+		GroundArrowMeshComponent->DestroyComponent();
+		GroundArrowMeshComponent = nullptr;
+	}
+	GroundArrowMID = nullptr;
 }
 
 void AFCPlayerController::RequestPlayCard(const FGuid& CardGuid, const FFCCardTargetInfo& TargetInfo)

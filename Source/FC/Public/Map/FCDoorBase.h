@@ -82,6 +82,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FC|Door|Cosmetic")
 	bool IsOcclusionCurtainActive() const { return bOcclusionCurtainActive; }
 
+	/** Client-side presentation fade applied when this doorway lies on a wall between the camera and local player. */
+	UFUNCTION(BlueprintCallable, Category = "FC|Door|Cosmetic")
+	void SetCameraFadeOpacity(float InOpacity);
+
+	UFUNCTION(BlueprintPure, Category = "FC|Door|Cosmetic")
+	float GetCameraFadeOpacity() const { return CameraFadeOpacity; }
+
 public:
 	UPROPERTY(BlueprintAssignable, Category = "FC|Door|Events")
 	FOnFCDoorLockChanged OnDoorLockChanged;
@@ -187,6 +194,9 @@ private:
 
 	/** Local client presentation state for doorway occlusion curtain. */
 	bool bOcclusionCurtainActive = false;
+
+	/** Local client presentation opacity for camera wall-occlusion fade (1.0 = opaque, 0.0 = completely transparent). */
+	float CameraFadeOpacity = 1.0f;
 
 	/** Server-authoritative set of actors (rooms) currently holding a combat lock on this shared door. */
 	TSet<TWeakObjectPtr<AActor>> ActiveLockSources;
