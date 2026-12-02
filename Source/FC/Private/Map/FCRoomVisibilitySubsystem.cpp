@@ -290,6 +290,28 @@ bool UFCRoomVisibilitySubsystem::IsRoomCurrentlyVisible(const AFCRoomBase* Room)
 	return ActiveVisibleRooms.Contains(const_cast<AFCRoomBase*>(Room));
 }
 
+void UFCRoomVisibilitySubsystem::GetDoorsConnectedToRoom(const AFCRoomBase* Room, TArray<AFCDoorBase*>& OutDoors) const
+{
+	if (!Room)
+	{
+		return;
+	}
+
+	for (const TWeakObjectPtr<AFCDoorBase>& DoorPtr : RegisteredDoors)
+	{
+		AFCDoorBase* Door = DoorPtr.Get();
+		if (!IsValid(Door))
+		{
+			continue;
+		}
+
+		if (Door->GetConnectedRoomA() == Room || Door->GetConnectedRoomB() == Room)
+		{
+			OutDoors.AddUnique(Door);
+		}
+	}
+}
+
 AFCRoomBase* UFCRoomVisibilitySubsystem::FindRoomContainingLocation(const FVector& WorldLocation) const
 {
 	AFCRoomBase* BestRoom = nullptr;

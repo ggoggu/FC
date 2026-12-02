@@ -6,6 +6,8 @@
 #include "Engine/World.h"
 #include "Camera/FCCameraComponent.h"
 #include "Camera/FCCameraModeDataAsset.h"
+#include "Controller/Player/FCCardTargetingComponent.h"
+#include "GameFramework/Pawn.h"
 #include "Map/FCDestructibleWall.h"
 #include "Map/FCDoorBase.h"
 #include "Map/FCDungeonTypes.h"
@@ -96,6 +98,14 @@ bool FFCCameraWallFadeTest::RunTest(const FString& Parameters)
 
 			if (Room && SouthDoor)
 			{
+				if (UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+				{
+					if (UInstancedStaticMeshComponent* WallISM = Room->GetWallInstancedMeshComponent())
+					{
+						WallISM->SetStaticMesh(CubeMesh);
+					}
+				}
+
 				FFCRoomData RoomData;
 				RoomData.RoomType = EFCRoomType::Start;
 				RoomData.DoorMask = EFCDungeonDoor::South;
@@ -144,6 +154,76 @@ bool FFCCameraWallFadeTest::RunTest(const FString& Parameters)
 				{
 					TestTrue(TEXT("SouthDoor mesh must be hidden in game when opacity <= 0.05"), DoorMesh->bHiddenInGame != 0);
 				}
+				if (UStaticMeshComponent* CurtainMesh = SouthDoor->GetOcclusionCurtainMeshComponent())
+				{
+					TestTrue(TEXT("SouthDoor occlusion curtain must be hidden in game when opacity <= 0.05"), CurtainMesh->bHiddenInGame != 0);
+				}
+				if (UStaticMeshComponent* FloorMesh = SouthDoor->GetPassageFloorMeshComponent())
+				{
+					TestFalse(TEXT("SouthDoor passage floor must remain visible when door fades"), FloorMesh->bHiddenInGame != 0);
+				}
+
+				// Client-side discovery test: door linked via SetConnectedRooms without Room->RegisterConnectedDoor
+				AFCDoorBase* NorthDoor = TestWorld->SpawnActor<AFCDoorBase>(AFCDoorBase::StaticClass(), FVector(0.0f, 1200.0f, 0.0f), FRotator(0.0f, 90.0f, 0.0f), SpawnParams);
+				if (NorthDoor)
+				{
+					NorthDoor->SetConnectedRooms(Room, nullptr);
+					Room->SetWallDirectionOpacity(EFCDungeonDoor::North, 0.0f);
+					TestEqual(TEXT("Subsystem-discovered NorthDoor must fade to 0.0 without ConnectedDoors entry"), NorthDoor->GetCameraFadeOpacity(), 0.0f);
+					Room->SetWallDirectionOpacity(EFCDungeonDoor::North, 1.0f);
+					TestEqual(TEXT("Subsystem-discovered NorthDoor must restore to 1.0"), NorthDoor->GetCameraFadeOpacity(), 1.0f);
+				}
+
+				// =========================================================================
+				// Test 3: Card Targeting Ray Pierces Faded & Back-Occluding Walls
+				// =========================================================================
+				APawn* TestPawn = TestWorld->SpawnActor<APawn>(APawn::StaticClass(), FVector(500.0f, -1050.0f, 100.0f), FRotator(0.0f, 90.0f, 0.0f), SpawnParams);
+				TestNotNull(TEXT("TestPawn must spawn for card targeting raycast verification"), TestPawn);
+
+				if (TestPawn)
+				{
+					const FVector CamBehindSouthWall(500.0f, -1450.0f, 200.0f);
+					const FVector AimForwardNorth(0.0f, 1.0f, 0.0f);
+
+					// Confirm a raw visibility trace hits the faded South wall first
+					FHitResult RawSouthHit;
+					FCollisionQueryParams RawParams(SCENE_QUERY_STAT(TestRawSouthWall), true, TestPawn);
+					const bool bRawHit = TestWorld->LineTraceSingleByChannel(
+						RawSouthHit,
+						CamBehindSouthWall,
+						CamBehindSouthWall + AimForwardNorth * 5000.0f,
+						ECC_Visibility,
+						RawParams);
+
+					TestTrue(TEXT("Raw visibility trace from behind South wall should hit South wall"), bRawHit && RawSouthHit.bBlockingHit);
+					if (bRawHit)
+					{
+						TestTrue(TEXT("Raw hit must be on South wall (Y < -1000)"), RawSouthHit.ImpactPoint.Y < -1000.0f);
+						TestTrue(TEXT("AFCRoomBase::IsWallComponentInstanceFaded must report faded South wall ISM instance as faded"),
+							Room->IsWallComponentInstanceFaded(RawSouthHit.GetComponent(), RawSouthHit.Item));
+					}
+
+					// Piercing trace must skip the faded South wall ISM instance and hit the opaque opposite North wall
+					FHitResult PiercedHit;
+					const bool bPiercedHit = UFCCardTargetingComponent::TraceCardTargetRay(
+						TestWorld,
+						TestPawn,
+						nullptr,
+						CamBehindSouthWall,
+						AimForwardNorth,
+						AimForwardNorth,
+						5000.0f,
+						true,
+						PiercedHit);
+
+					TestTrue(TEXT("Card target ray from behind faded South wall must pierce through to opposite wall"), bPiercedHit && PiercedHit.bBlockingHit);
+					if (bPiercedHit)
+					{
+						TestTrue(TEXT("Pierced hit must reach opposite North wall (Y > 1000), not South wall"), PiercedHit.ImpactPoint.Y > 1000.0f);
+						TestFalse(TEXT("Opposite opaque North wall ISM instance must NOT be reported as faded"),
+							Room->IsWallComponentInstanceFaded(PiercedHit.GetComponent(), PiercedHit.Item));
+					}
+				}
 
 				// Reset all wall opacities back to 1.0
 				Room->ResetAllWallOpacities();
@@ -153,6 +233,50 @@ bool FFCCameraWallFadeTest::RunTest(const FString& Parameters)
 				if (UStaticMeshComponent* DoorMesh = SouthDoor->GetDoorMeshComponent())
 				{
 					TestFalse(TEXT("SouthDoor mesh must unhide when opacity resets to 1.0"), DoorMesh->bHiddenInGame != 0);
+				}
+
+				if (TestPawn)
+				{
+					const FVector CamBehindSouthWall(500.0f, -1450.0f, 200.0f);
+					const FVector AimForwardNorth(0.0f, 1.0f, 0.0f);
+
+					// Even before wall fade completes (opacity == 1.0), shoulder-view guard skips non-attackable vertical wall between camera and pawn
+					FHitResult ShoulderGuardHit;
+					const bool bShoulderHit = UFCCardTargetingComponent::TraceCardTargetRay(
+						TestWorld,
+						TestPawn,
+						nullptr,
+						CamBehindSouthWall,
+						AimForwardNorth,
+						AimForwardNorth,
+						5000.0f,
+						true,
+						ShoulderGuardHit);
+
+					TestTrue(TEXT("Shoulder-view back-wall guard must still pierce opaque wall between camera and pawn"), bShoulderHit && ShoulderGuardHit.bBlockingHit);
+					if (bShoulderHit)
+					{
+						TestTrue(TEXT("Shoulder-view guard hit must land on opposite North wall (Y > 1000)"), ShoulderGuardHit.ImpactPoint.Y > 1000.0f);
+					}
+
+					// When NOT in shoulder view (e.g. first-person) and wall is opaque, trace must hit the South wall normally
+					FHitResult NonShoulderHit;
+					const bool bNonShoulderHit = UFCCardTargetingComponent::TraceCardTargetRay(
+						TestWorld,
+						TestPawn,
+						nullptr,
+						CamBehindSouthWall,
+						AimForwardNorth,
+						AimForwardNorth,
+						5000.0f,
+						false,
+						NonShoulderHit);
+
+					TestTrue(TEXT("Non-shoulder trace against opaque South wall must hit South wall normally"), bNonShoulderHit && NonShoulderHit.bBlockingHit);
+					if (bNonShoulderHit)
+					{
+						TestTrue(TEXT("Non-shoulder opaque hit must stay on South wall (Y < -1000)"), NonShoulderHit.ImpactPoint.Y < -1000.0f);
+					}
 				}
 			}
 

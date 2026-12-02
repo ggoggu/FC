@@ -6,6 +6,10 @@
 #include "FCCardTargetingComponent.generated.h"
 
 class UFCCardDataAsset;
+class UFCCameraComponent;
+class APawn;
+class UWorld;
+struct FHitResult;
 
 /**
  * UFCCardTargetingComponent
@@ -32,6 +36,21 @@ public:
 
 	/** Synchronizes targeting tuning parameters from owning controller defaults */
 	void ConfigureTargetingParams(bool bInAutoTarget, float InMaxRange, float InHalfAngleDegrees, float InProximityRadius);
+
+	/**
+	 * Performs a visibility raycast from WorldOrigin along WorldDirection, piercing visually hidden/faded walls
+	 * and (in third-person shoulder view) non-attackable vertical obstacles between the camera and the caster pawn.
+	 */
+	static bool TraceCardTargetRay(
+		const UWorld* World,
+		const APawn* CasterPawn,
+		const UFCCameraComponent* CameraComp,
+		const FVector& WorldOrigin,
+		const FVector& WorldDirection,
+		const FVector& CameraForward,
+		float TraceDistance,
+		bool bIsThirdPersonShoulder,
+		FHitResult& OutHitResult);
 
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting")

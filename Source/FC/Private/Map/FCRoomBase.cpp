@@ -727,6 +727,58 @@ float AFCRoomBase::GetWallDirectionOpacity(uint8 DirectionBit) const
 	return (DirIdx >= 0 && DirIdx < 4) ? DirectionWallOpacities[DirIdx] : 1.0f;
 }
 
+bool AFCRoomBase::IsWallComponentInstanceFaded(const UPrimitiveComponent* Component, int32 InstanceIndex, float OpacityThreshold) const
+{
+	if (!Component)
+	{
+		return false;
+	}
+
+	if (Component == WallInstancedMesh)
+	{
+		for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+		{
+			if (DirectionWallInstanceIndices[DirIdx].Contains(InstanceIndex))
+			{
+				return DirectionWallOpacities[DirIdx] < OpacityThreshold;
+			}
+		}
+
+		// Corner order: [0:NE (N,E)], [1:NW (N,W)], [2:SE (S,E)], [3:SW (S,W)]
+		const float CornerOpacities[4] = {
+			FMath::Min(DirectionWallOpacities[0], DirectionWallOpacities[2]),
+			FMath::Min(DirectionWallOpacities[0], DirectionWallOpacities[3]),
+			FMath::Min(DirectionWallOpacities[1], DirectionWallOpacities[2]),
+			FMath::Min(DirectionWallOpacities[1], DirectionWallOpacities[3])
+		};
+		for (int32 CornerIdx = 0; CornerIdx < 4; ++CornerIdx)
+		{
+			if (CornerPillarInstanceIndices[CornerIdx] == InstanceIndex)
+			{
+				return CornerOpacities[CornerIdx] < OpacityThreshold;
+			}
+		}
+		return false;
+	}
+
+	if (Component == DoorLintelInstancedMesh)
+	{
+		if (bCeilingHiddenForTopDown)
+		{
+			return true;
+		}
+		for (int32 DirIdx = 0; DirIdx < 4; ++DirIdx)
+		{
+			if (DirectionLintelInstanceIndices[DirIdx].Contains(InstanceIndex))
+			{
+				return DirectionWallOpacities[DirIdx] < OpacityThreshold;
+			}
+		}
+	}
+
+	return false;
+}
+
 int32 AFCRoomBase::ResolveDirectionIndexFromLocation(const FVector& WorldLocation) const
 {
 	const FVector LocalOffset = GetActorTransform().InverseTransformPositionNoScale(WorldLocation);
@@ -850,8 +902,23 @@ void AFCRoomBase::ApplyWallOpacitiesToVisuals(bool bForceUpdate)
 		}
 	}
 
-	// Connected doors along faded directions
+	// Connected doors along faded directions (include both server ConnectedDoors and client-replicated RoomVisibilitySubsystem doors)
+	TArray<AFCDoorBase*> RoomDoors;
 	for (TObjectPtr<AFCDoorBase>& Door : ConnectedDoors)
+	{
+		if (IsValid(Door))
+		{
+			RoomDoors.AddUnique(Door.Get());
+		}
+	}
+	if (UWorld* World = GetWorld())
+	{
+		if (UFCRoomVisibilitySubsystem* VisibilitySubsystem = World->GetSubsystem<UFCRoomVisibilitySubsystem>())
+		{
+			VisibilitySubsystem->GetDoorsConnectedToRoom(this, RoomDoors);
+		}
+	}
+	for (AFCDoorBase* Door : RoomDoors)
 	{
 		if (IsValid(Door))
 		{

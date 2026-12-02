@@ -4,6 +4,7 @@
 #include "Map/FCRoomBase.h"
 #include "Map/FCRoomVisibilitySubsystem.h"
 #include "Map/FCDestructibleWall.h"
+#include "Map/FCDoorBase.h"
 #include "Map/FCWallBase.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
@@ -827,6 +828,22 @@ void UFCCameraComponent::UpdateWallOcclusionFade(float DeltaTime)
 					}
 				}
 			}
+			else if (AFCDoorBase* HitDoor = Cast<AFCDoorBase>(HitActor))
+			{
+				const bool bManagedByCurrentRoom = CurrentRoom && (HitDoor->GetConnectedRoomA() == CurrentRoom || HitDoor->GetConnectedRoomB() == CurrentRoom);
+				if (!bManagedByCurrentRoom)
+				{
+					TArray<UStaticMeshComponent*> DoorMeshes;
+					HitDoor->GetComponents<UStaticMeshComponent>(DoorMeshes);
+					for (UStaticMeshComponent* DoorComp : DoorMeshes)
+					{
+						if (DoorComp && DoorComp != HitDoor->GetPassageFloorMeshComponent())
+						{
+							CurrentlyOccludingInterior.Add(DoorComp);
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -898,4 +915,20 @@ void UFCCameraComponent::ClearWallOcclusionFade()
 		}
 	}
 	FadedInteriorMeshes.Empty();
+}
+
+bool UFCCameraComponent::IsInteriorComponentFaded(const UPrimitiveComponent* Component, float OpacityThreshold) const
+{
+	const UStaticMeshComponent* StaticMeshComp = Cast<UStaticMeshComponent>(Component);
+	if (!StaticMeshComp)
+	{
+		return false;
+	}
+
+	if (const float* Opacity = FadedInteriorMeshes.Find(TWeakObjectPtr<UStaticMeshComponent>(const_cast<UStaticMeshComponent*>(StaticMeshComp))))
+	{
+		return *Opacity < OpacityThreshold;
+	}
+
+	return false;
 }

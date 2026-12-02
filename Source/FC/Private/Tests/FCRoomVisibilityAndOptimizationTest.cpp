@@ -207,7 +207,8 @@ bool FFCRoomVisibilityAndOptimizationTest::RunTest(const FString& Parameters)
 						StartRoom->SetCeilingHiddenForTopDown(true);
 						TestTrue(TEXT("DoorLintelInstancedMesh must hide in game during top-down mode"), LintelISM->bHiddenInGame != 0);
 						TestFalse(TEXT("DoorLintelInstancedMesh visibility must be false during top-down mode"), LintelISM->IsVisible());
-						TestEqual(TEXT("DoorLintelInstancedMesh collision must remain BlockAll in top-down mode"), LintelISM->GetCollisionProfileName(), FName(TEXT("BlockAll")));
+						TestEqual(TEXT("DoorLintelInstancedMesh collision must remain QueryAndPhysics in top-down mode"), LintelISM->GetCollisionEnabled(), ECollisionEnabled::QueryAndPhysics);
+						TestEqual(TEXT("DoorLintelInstancedMesh must still block Pawn in top-down mode"), LintelISM->GetCollisionResponseToChannel(ECC_Pawn), ECR_Block);
 
 						StartRoom->SetCeilingHiddenForTopDown(false);
 						TestFalse(TEXT("DoorLintelInstancedMesh must restore after leaving top-down mode"), LintelISM->bHiddenInGame != 0);

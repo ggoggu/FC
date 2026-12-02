@@ -75,6 +75,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
 	AFCRoomBase* FindRoomContainingLocation(const FVector& WorldLocation) const;
 
+	/** Populates OutDoors with all registered doors connected to Room (works on both listen server and remote clients). */
+	void GetDoorsConnectedToRoom(const AFCRoomBase* Room, TArray<AFCDoorBase*>& OutDoors) const;
+
 	/** Returns true when this world runs a presentation client (Standalone, ListenServer, or Client — never DedicatedServer). */
 	bool IsPresentationActive() const;
 

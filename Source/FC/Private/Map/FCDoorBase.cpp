@@ -101,6 +101,17 @@ void AFCDoorBase::BeginPlay()
 	if (OcclusionCurtainMesh && !OcclusionCurtainMesh->GetStaticMesh() && DoorMesh && DoorMesh->GetStaticMesh())
 	{
 		OcclusionCurtainMesh->SetStaticMesh(DoorMesh->GetStaticMesh());
+		if (OcclusionCurtainMesh->OverrideMaterials.Num() == 0)
+		{
+			const int32 NumMaterials = DoorMesh->GetNumMaterials();
+			for (int32 MatIdx = 0; MatIdx < NumMaterials; ++MatIdx)
+			{
+				if (UMaterialInterface* Mat = DoorMesh->GetMaterial(MatIdx))
+				{
+					OcclusionCurtainMesh->SetMaterial(MatIdx, Mat);
+				}
+			}
+		}
 	}
 
 	UpdateDoorDimensions();
@@ -328,19 +339,17 @@ void AFCDoorBase::SetCameraFadeOpacity(float InOpacity)
 	const float FadeAmount = 1.0f - CameraFadeOpacity;
 	const bool bHideMesh = CameraFadeOpacity <= 0.05f;
 
-	auto ApplyFadeToComp = [FadeAmount, bHideMesh](UStaticMeshComponent* Comp)
+	TArray<UStaticMeshComponent*> MeshComps;
+	GetComponents<UStaticMeshComponent>(MeshComps);
+	for (UStaticMeshComponent* Comp : MeshComps)
 	{
-		if (!Comp)
+		if (!Comp || Comp == PassageFloorMesh)
 		{
-			return;
+			continue;
 		}
 		Comp->SetCustomPrimitiveDataFloat(0, FadeAmount);
 		Comp->SetHiddenInGame(bHideMesh);
-	};
-
-	ApplyFadeToComp(DoorFrameMesh);
-	ApplyFadeToComp(DoorMesh);
-	ApplyFadeToComp(OcclusionCurtainMesh);
+	}
 }
 
 void AFCDoorBase::OnPlayLockEffect_Implementation(bool bLocked)

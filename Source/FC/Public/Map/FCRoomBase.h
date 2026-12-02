@@ -7,6 +7,7 @@
 
 class UBoxComponent;
 class USceneComponent;
+class UPrimitiveComponent;
 class UInstancedStaticMeshComponent;
 class AFCDoorBase;
 class AFCDestructibleWall;
@@ -119,6 +120,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "FC|Room|Visibility")
 	float GetWallDirectionOpacity(uint8 DirectionBit) const;
+
+	/** Returns true if the given room wall/lintel ISM instance is currently faded transparent or hidden by camera occlusion/top-down mode. */
+	bool IsWallComponentInstanceFaded(const UPrimitiveComponent* Component, int32 InstanceIndex, float OpacityThreshold = 0.5f) const;
 
 	/** Registers a floor hazard zone owned by this room so it hibernates while no players occupy the room (Server authoritative). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "FC|Room|Optimization")

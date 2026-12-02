@@ -9,6 +9,7 @@ class UCameraComponent;
 class ACharacter;
 class UFCCameraModeDataAsset;
 class AFCRoomBase;
+class UPrimitiveComponent;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 
@@ -95,6 +96,9 @@ public:
 
 	/** Computes which cardinal walls (EFCDungeonDoor bitmask) of Room lie between CameraWorldLoc and TargetWorldLoc */
 	static uint8 ComputeOccludingWallMask(const AFCRoomBase* Room, const FVector& CameraWorldLoc, const FVector& TargetWorldLoc, float NearWallMargin = 40.0f);
+
+	/** Returns true if the given primitive component is currently faded transparent by interior camera occlusion fade */
+	bool IsInteriorComponentFaded(const UPrimitiveComponent* Component, float OpacityThreshold = 0.5f) const;
 
 	/** Default shoulder view mode asset */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Camera|Defaults")
