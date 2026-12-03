@@ -40,6 +40,7 @@
       "CardName": "파이어 볼",
       "CardDescription": "전방으로 화염구를 직선 발사하여 적중한 대상에게 1의 피해를 입힙니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_Fireball.T_CardArt_Fireball",
       "Rarity": "Common"
     }
   },
@@ -81,6 +82,7 @@
       "CardName": "파이어 애로우",
       "CardDescription": "화염 화살을 발사하여 10의 피해를 입힙니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_FireArrow.T_CardArt_FireArrow",
       "Rarity": "Common"
     }
   },
@@ -118,6 +120,7 @@
       "CardName": "공격력 강화",
       "CardDescription": "자신의 공격력을 증가시킵니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_AttackBuff.T_CardArt_AttackBuff",
       "Rarity": "Common"
     }
   },
@@ -155,6 +158,7 @@
       "CardName": "매직실드",
       "CardDescription": "자신에게 전신체 보호막을 생성하여 피해를 흡수합니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_MagicShield.T_CardArt_MagicShield",
       "Rarity": "Common"
     }
   },
@@ -197,6 +201,7 @@
       "CardName": "점화",
       "CardDescription": "근처에 있는 모든 적에게 불스택 1개당 10의 피해를 입힙니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_Ignite.T_CardArt_Ignite",
       "Rarity": "Uncommon"
     }
   },
@@ -239,6 +244,7 @@
       "CardName": "센드 워",
       "CardDescription": "1초 동안 날아오는 공격을 흡수하는 모래벽을 전방에 소환합니다.",
       "CardLore": "",
+      "CardIcon": "/Game/Texture/Magic/T_CardArt_SandWall.T_CardArt_SandWall",
       "Rarity": "Common"
     }
   }

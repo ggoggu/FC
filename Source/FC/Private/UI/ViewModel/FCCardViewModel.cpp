@@ -18,12 +18,16 @@ void UFCCardViewModel::SetIsLocked(bool bInLocked)
 	if (UE_MVVM_SET_PROPERTY_VALUE(bIsLocked, bInLocked))
 	{
 		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetCanPlay);
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetManaCostTextColor);
 	}
 }
 
 void UFCCardViewModel::SetManaCost(int32 InCost)
 {
-	UE_MVVM_SET_PROPERTY_VALUE(ManaCost, InCost);
+	if (UE_MVVM_SET_PROPERTY_VALUE(ManaCost, InCost))
+	{
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetFormattedManaCost);
+	}
 }
 
 void UFCCardViewModel::SetCardName(const FText& InName)
@@ -34,11 +38,29 @@ void UFCCardViewModel::SetCardName(const FText& InName)
 	}
 }
 
+void UFCCardViewModel::SetCardType(EFCCardType InType)
+{
+	if (UE_MVVM_SET_PROPERTY_VALUE(CardType, InType))
+	{
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetFormattedCardType);
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetCardTypeBadgeColor);
+	}
+}
+
+void UFCCardViewModel::SetHasKeywords(bool bInHasKeywords)
+{
+	if (UE_MVVM_SET_PROPERTY_VALUE(bHasKeywords, bInHasKeywords))
+	{
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetKeywordsVisibility);
+	}
+}
+
 void UFCCardViewModel::SetIsPlayable(bool bInPlayable)
 {
 	if (UE_MVVM_SET_PROPERTY_VALUE(bIsPlayable, bInPlayable))
 	{
 		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetCanPlay);
+		UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(GetManaCostTextColor);
 	}
 }
 
@@ -110,6 +132,49 @@ FText UFCCardViewModel::GetFormattedDisplayName() const
 		return FText::Format(NSLOCTEXT("FC_Card", "UpgradedName", "{0} +{1}"), CardName, FText::AsNumber(UpgradeLevel));
 	}
 	return CardName;
+}
+
+FText UFCCardViewModel::GetFormattedManaCost() const
+{
+	return FText::AsNumber(ManaCost);
+}
+
+FText UFCCardViewModel::GetFormattedCardType() const
+{
+	switch (CardType)
+	{
+	case EFCCardType::Attack:
+		return NSLOCTEXT("FC_Card", "CardType_Attack", "공격");
+	case EFCCardType::Skill:
+		return NSLOCTEXT("FC_Card", "CardType_Skill", "스킬");
+	case EFCCardType::Power:
+		return NSLOCTEXT("FC_Card", "CardType_Power", "파워");
+	case EFCCardType::Item:
+		return NSLOCTEXT("FC_Card", "CardType_Item", "아이템");
+	case EFCCardType::Curse:
+		return NSLOCTEXT("FC_Card", "CardType_Curse", "저주");
+	default:
+		return FText::GetEmpty();
+	}
+}
+
+FLinearColor UFCCardViewModel::GetCardTypeBadgeColor() const
+{
+	return FLinearColor::White;
+}
+
+FSlateColor UFCCardViewModel::GetManaCostTextColor() const
+{
+	if (!GetCanPlay())
+	{
+		return FSlateColor(FLinearColor(0.95f, 0.35f, 0.32f, 1.0f));
+	}
+	return FSlateColor(FLinearColor(0.98f, 0.97f, 0.94f, 1.0f));
+}
+
+ESlateVisibility UFCCardViewModel::GetKeywordsVisibility() const
+{
+	return bHasKeywords ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
 }
 
 bool UFCCardViewModel::GetCanPlay() const

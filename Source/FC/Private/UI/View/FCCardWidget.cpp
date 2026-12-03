@@ -3,6 +3,7 @@
 #include "UI/View/FCHandWidget.h"
 #include "Controller/Player/FCPlayerController.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "View/MVVMView.h"
 
@@ -18,9 +19,12 @@ void UFCCardWidget::NativeConstruct()
 	Super::NativeConstruct();
 
 	ApplyDescriptionWrapping();
+	ApplyCardVisuals();
 
 	if (CardViewModel)
 	{
+		BindViewModelFieldNotifications(CardViewModel);
+
 		if (UMVVMView* View = GetExtension<UMVVMView>())
 		{
 			if (!View->SetViewModel(TEXT("FCCardViewModel"), CardViewModel))
@@ -36,6 +40,12 @@ void UFCCardWidget::NativeConstruct()
 	}
 }
 
+void UFCCardWidget::NativeDestruct()
+{
+	UnbindViewModelFieldNotifications();
+	Super::NativeDestruct();
+}
+
 void UFCCardWidget::SynchronizeProperties()
 {
 	Super::SynchronizeProperties();
@@ -45,9 +55,12 @@ void UFCCardWidget::SynchronizeProperties()
 
 void UFCCardWidget::SetCardViewModel(UFCCardViewModel* InViewModel)
 {
+	UnbindViewModelFieldNotifications();
 	CardViewModel = InViewModel;
 
 	ApplyDescriptionWrapping();
+	ApplyCardVisuals();
+	BindViewModelFieldNotifications(CardViewModel);
 
 	if (UMVVMView* View = GetExtension<UMVVMView>())
 	{
@@ -76,6 +89,84 @@ void UFCCardWidget::SetCardViewModel(UFCCardViewModel* InViewModel)
 	OnCardViewModelAssigned(InViewModel);
 }
 
+void UFCCardWidget::ApplyCardVisuals()
+{
+	if (!CardViewModel)
+	{
+		return;
+	}
+
+	if (Image_CardArt && !CardViewModel->CardIcon.IsNull())
+	{
+		Image_CardArt->SetBrushFromSoftTexture(CardViewModel->CardIcon, false);
+	}
+
+	if (Text_ManaCost)
+	{
+		Text_ManaCost->SetText(CardViewModel->GetFormattedManaCost());
+		Text_ManaCost->SetColorAndOpacity(CardViewModel->GetManaCostTextColor());
+	}
+
+	if (Text_CardType)
+	{
+		Text_CardType->SetText(CardViewModel->GetFormattedCardType());
+	}
+
+	if (Img_CardTypeBg)
+	{
+		Img_CardTypeBg->SetColorAndOpacity(CardViewModel->GetCardTypeBadgeColor());
+	}
+
+	if (Text_Keywords)
+	{
+		Text_Keywords->SetText(CardViewModel->FormattedKeywords);
+		Text_Keywords->SetVisibility(CardViewModel->GetKeywordsVisibility());
+	}
+}
+
+void UFCCardWidget::BindViewModelFieldNotifications(UFCCardViewModel* InViewModel)
+{
+	if (!InViewModel)
+	{
+		return;
+	}
+
+	UnbindViewModelFieldNotifications();
+
+	const auto BindField = [this, InViewModel](const UE::FieldNotification::FFieldId& FieldId)
+	{
+		if (FieldId.IsValid())
+		{
+			InViewModel->AddFieldValueChangedDelegate(
+				FieldId,
+				INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &UFCCardWidget::HandleViewModelFieldChanged));
+		}
+	};
+
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::CardIcon);
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::ManaCost);
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::CardType);
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::GetCanPlay);
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::FormattedKeywords);
+	BindField(UFCCardViewModel::FFieldNotificationClassDescriptor::bHasKeywords);
+
+	BoundFieldNotifyViewModel = InViewModel;
+}
+
+void UFCCardWidget::UnbindViewModelFieldNotifications()
+{
+	if (UFCCardViewModel* PreviousVM = BoundFieldNotifyViewModel.Get())
+	{
+		PreviousVM->RemoveAllFieldValueChangedDelegates(this);
+	}
+	BoundFieldNotifyViewModel.Reset();
+}
+
+void UFCCardWidget::HandleViewModelFieldChanged(UObject* Object, UE::FieldNotification::FFieldId FieldId)
+{
+	ApplyCardVisuals();
+}
+
 void UFCCardWidget::ApplyDescriptionWrapping()
 {
 	if (Text_Description)
@@ -84,6 +175,15 @@ void UFCCardWidget::ApplyDescriptionWrapping()
 		if (bAutoWrapDescription && DescriptionWrapWidth > 0.0f)
 		{
 			Text_Description->SetWrapTextAt(DescriptionWrapWidth);
+		}
+	}
+
+	if (Text_Keywords)
+	{
+		Text_Keywords->SetAutoWrapText(bAutoWrapDescription);
+		if (bAutoWrapDescription && DescriptionWrapWidth > 0.0f)
+		{
+			Text_Keywords->SetWrapTextAt(DescriptionWrapWidth);
 		}
 	}
 }

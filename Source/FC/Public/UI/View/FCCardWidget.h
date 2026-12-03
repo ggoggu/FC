@@ -5,6 +5,7 @@
 #include "FCCardWidget.generated.h"
 
 class UFCCardViewModel;
+class UImage;
 class UTextBlock;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCardWidgetClickedSignature, UFCCardWidget*, ClickedWidget);
@@ -154,6 +155,7 @@ public:
 
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void SynchronizeProperties() override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
@@ -181,9 +183,39 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Card|ViewModel")
 	TObjectPtr<UFCCardViewModel> CardViewModel;
 
+	/** Card artwork image. Automatically bound if named Image_CardArt in Blueprint */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
+	TObjectPtr<UImage> Image_CardArt;
+
+	/** Mana cost text block. Automatically bound if named Text_ManaCost in Blueprint */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
+	TObjectPtr<UTextBlock> Text_ManaCost;
+
+	/** Card type badge background image. Automatically bound if named Img_CardTypeBg in Blueprint */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
+	TObjectPtr<UImage> Img_CardTypeBg;
+
+	/** Card type badge text block. Automatically bound if named Text_CardType in Blueprint */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
+	TObjectPtr<UTextBlock> Text_CardType;
+
 	/** Card description text block. Automatically bound if named Text_Description in Blueprint */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
 	TObjectPtr<UTextBlock> Text_Description;
+
+	/** Card keywords text block. Automatically bound if named Text_Keywords in Blueprint */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Card|View")
+	TObjectPtr<UTextBlock> Text_Keywords;
+
+	/** Synchronizes optional bound visual widgets from CardViewModel */
+	void ApplyCardVisuals();
+
+	/** Binds/unbinds FieldNotify delegates on CardViewModel for zero-tick dynamic updates */
+	void BindViewModelFieldNotifications(UFCCardViewModel* InViewModel);
+	void UnbindViewModelFieldNotifications();
+	void HandleViewModelFieldChanged(UObject* Object, UE::FieldNotification::FFieldId FieldId);
+
+	TWeakObjectPtr<UFCCardViewModel> BoundFieldNotifyViewModel;
 
 	/** Whether to automatically wrap card description text across multiple lines to prevent horizontal stretching */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card|Layout")

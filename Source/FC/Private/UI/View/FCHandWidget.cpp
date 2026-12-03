@@ -133,7 +133,7 @@ void UFCHandWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			}
 			if (CardSize.Y <= 0.0f)
 			{
-				CardSize = FVector2D(150.0f, 220.0f);
+				CardSize = FVector2D(200.0f, 298.0f);
 			}
 
 			// Center of card relative to default un-transformed position

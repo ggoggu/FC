@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Components/SlateWrapperTypes.h"
 #include "MVVMViewModelBase.h"
+#include "Styling/SlateColor.h"
 #include "Data/Card/FCCardTypes.h"
 #include "FCCardViewModel.generated.h"
 
@@ -124,7 +126,7 @@ public:
 	void SetCardName(const FText& InName);
 	void SetCardDescription(const FText& InDescription) { UE_MVVM_SET_PROPERTY_VALUE(CardDescription, InDescription); }
 	void SetCardIcon(TSoftObjectPtr<UTexture2D> InIcon) { UE_MVVM_SET_PROPERTY_VALUE(CardIcon, InIcon); }
-	void SetCardType(EFCCardType InType) { UE_MVVM_SET_PROPERTY_VALUE(CardType, InType); }
+	void SetCardType(EFCCardType InType);
 	void SetRarity(EFCCardRarity InRarity) { UE_MVVM_SET_PROPERTY_VALUE(Rarity, InRarity); }
 	void SetRequiredClassTag(FGameplayTag InClassTag) { UE_MVVM_SET_PROPERTY_VALUE(RequiredClassTag, InClassTag); }
 	void SetElementTags(const TArray<FGameplayTag>& InElementTags) { UE_MVVM_SET_PROPERTY_VALUE(ElementTags, InElementTags); }
@@ -135,7 +137,7 @@ public:
 	void SetClassTraitFormattedText(const FText& InText) { UE_MVVM_SET_PROPERTY_VALUE(ClassTraitFormattedText, InText); }
 	void SetExhaustsOnPlay(bool bInExhaust) { UE_MVVM_SET_PROPERTY_VALUE(bExhaustsOnPlay, bInExhaust); }
 	void SetFormattedKeywords(const FText& InKeywords) { UE_MVVM_SET_PROPERTY_VALUE(FormattedKeywords, InKeywords); }
-	void SetHasKeywords(bool bInHasKeywords) { UE_MVVM_SET_PROPERTY_VALUE(bHasKeywords, bInHasKeywords); }
+	void SetHasKeywords(bool bInHasKeywords);
 	void SetIsPlayable(bool bInPlayable);
 	void SetIsSelected(bool bInSelected) { UE_MVVM_SET_PROPERTY_VALUE(bIsSelected, bInSelected); }
 	void SetIsHovered(bool bInHovered) { UE_MVVM_SET_PROPERTY_VALUE(bIsHovered, bInHovered); }
@@ -152,6 +154,21 @@ public:
 	// --- Computed FieldNotify Getters ---
 	UFUNCTION(BlueprintPure, FieldNotify)
 	FText GetFormattedDisplayName() const;
+
+	UFUNCTION(BlueprintPure, FieldNotify)
+	FText GetFormattedManaCost() const;
+
+	UFUNCTION(BlueprintPure, FieldNotify)
+	FText GetFormattedCardType() const;
+
+	UFUNCTION(BlueprintPure, FieldNotify)
+	FLinearColor GetCardTypeBadgeColor() const;
+
+	UFUNCTION(BlueprintPure, FieldNotify)
+	FSlateColor GetManaCostTextColor() const;
+
+	UFUNCTION(BlueprintPure, FieldNotify)
+	ESlateVisibility GetKeywordsVisibility() const;
 
 	UFUNCTION(BlueprintPure, FieldNotify)
 	bool GetCanPlay() const;
