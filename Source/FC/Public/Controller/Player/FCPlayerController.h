@@ -183,21 +183,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting", meta = (ClampMin = "50.0"))
 	float ProjectileTargetProximityRadius = 350.0f;
 
-	/** First-person 3D ground directional arrow mesh & material (client-only presentation, Depth-Tested) */
+	/** Client-only 3D ground straight skillshot indicator mesh & material (all camera modes, Depth-Tested) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Card|Targeting|GroundIndicator")
 	TObjectPtr<UStaticMesh> GroundArrowMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Card|Targeting|GroundIndicator")
 	TObjectPtr<UMaterialInterface> GroundArrowMaterial;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "40.0"))
-	float GroundAimStartOffset = 100.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "20.0"))
+	float GroundAimStartOffset = 65.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "200.0"))
 	float GroundAimMaxLength = 1400.0f;
 
+	/** Fallback lane width (cm) when a projectile card does not specify a collision radius or AimIndicatorWidth */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "20.0"))
-	float GroundAimWidth = 76.0f;
+	float GroundAimWidth = 40.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator", meta = (ClampMin = "1.0"))
 	float GroundAimZOffset = 3.5f;
@@ -209,25 +210,42 @@ protected:
 	float GroundAimMinVisibleLength = 50.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
-	FLinearColor GroundArrowDefaultColor = FLinearColor(0.85f, 0.92f, 1.0f, 0.78f);
+	FLinearColor GroundArrowDefaultColor = FLinearColor(0.95f, 0.76f, 0.36f, 0.84f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
-	FLinearColor GroundArrowAlignedColor = FLinearColor(0.30f, 0.95f, 1.0f, 0.88f);
+	FLinearColor GroundArrowAlignedColor = FLinearColor(1.0f, 0.48f, 0.14f, 0.94f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
-	FLinearColor GroundArrowLockedColor = FLinearColor(1.0f, 0.36f, 0.16f, 0.92f);
+	FLinearColor GroundArrowLockedColor = FLinearColor(1.0f, 0.20f, 0.08f, 0.96f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Card|Targeting|GroundIndicator")
+	FLinearColor GroundArrowCoreColor = FLinearColor(1.0f, 0.93f, 0.66f, 1.0f);
 
 private:
 	void InitializeDefaultMappingContext();
+	void ResolveCardAimPalette(
+		const UFCCardDataAsset* CardAsset,
+		bool bHasLockedTarget,
+		bool bIsAligned,
+		FLinearColor& OutPrimaryColor,
+		FLinearColor& OutCoreColor) const;
 	bool ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardAsset, float& OutAimYaw);
-	void UpdateFirstPersonGroundArrow(
+	void ResolveProjectileAimMetrics(
+		const UFCCardDataAsset* CardAsset,
+		float& OutLaneWidth,
+		float& OutMaxLength,
+		bool& bOutIsPiercing) const;
+	void UpdateGroundAimIndicator(
 		const class AFCPlayerCharacter* PlayerChar,
+		const UFCCardDataAsset* CardAsset,
 		const FVector& TargetWorldPos,
 		const AActor* LockedTargetActor,
 		bool bHasLockedTarget,
-		bool bIsAligned);
-	void HideFirstPersonGroundArrow();
-	void DestroyFirstPersonGroundArrow();
+		bool bIsAligned,
+		const FLinearColor& PrimaryColor,
+		const FLinearColor& CoreColor);
+	void HideGroundAimIndicator();
+	void DestroyGroundAimIndicator();
 
 	/** Client-only 3D ground arrow mesh component (Depth-Tested against walls/obstacles, never replicated) */
 	UPROPERTY(Transient)

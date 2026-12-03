@@ -121,15 +121,23 @@ protected:
 
 	/** Aim line/reticle color while character is still rotating toward target */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
-	FLinearColor AimLineColor = FLinearColor(0.85f, 0.92f, 1.0f, 0.72f);
+	FLinearColor AimLineColor = FLinearColor(0.95f, 0.76f, 0.36f, 0.84f);
 
 	/** Aim line/reticle color once character facing is aligned with target direction */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
-	FLinearColor AimAlignedColor = FLinearColor(0.35f, 0.95f, 1.0f, 0.92f);
+	FLinearColor AimAlignedColor = FLinearColor(1.0f, 0.48f, 0.14f, 0.94f);
 
 	/** Reticle/line highlight color when an attackable enemy target is locked */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
-	FLinearColor AimLockedColor = FLinearColor(1.0f, 0.38f, 0.18f, 0.95f);
+	FLinearColor AimLockedColor = FLinearColor(1.0f, 0.20f, 0.08f, 0.96f);
+
+	/** Incandescent gilded core color for arcane trajectory runes and spearhead spine */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	FLinearColor AimCoreColor = FLinearColor(1.0f, 0.93f, 0.66f, 0.98f);
+
+	/** Dark midnight-navy ink outline color matching the dark-fantasy card art contrast */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style")
+	FLinearColor AimShadowColor = FLinearColor(0.025f, 0.035f, 0.075f, 0.74f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|CardAim|Style", meta = (ClampMin = "1.0"))
 	float AimLineThickness = 2.5f;

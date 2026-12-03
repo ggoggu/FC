@@ -17,9 +17,15 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Data/Card/FCCardDataAsset.h"
 #include "Data/Card/FCCardSubsystem.h"
+#include "Data/Class/FCClassTypes.h"
+#include "Data/FCGameplayTags.h"
 #include "Card/Policies/FCCardTargetPolicyBase.h"
+#include "Card/Effects/FCCardEffects.h"
+#include "Combat/Projectile/FCProjectileBase.h"
+#include "Combat/Projectile/FCProjectileDataAsset.h"
 #include "Gameplay/FCCardPickupActor.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -117,7 +123,7 @@ void AFCPlayerController::OnUnPossess()
 void AFCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	EndCardAiming();
-	DestroyFirstPersonGroundArrow();
+	DestroyGroundAimIndicator();
 	if (HUDPresenterComponent)
 	{
 		HUDPresenterComponent->UnbindAttributeListeners(StatusPresenterComponent);
@@ -286,7 +292,7 @@ void AFCPlayerController::BeginCardAiming(const UFCCardDataAsset* CardAsset)
 void AFCPlayerController::EndCardAiming()
 {
 	ActiveAimingCard.Reset();
-	HideFirstPersonGroundArrow();
+	HideGroundAimIndicator();
 
 	if (AFCPlayerCharacter* PlayerChar = Cast<AFCPlayerCharacter>(GetPawn()))
 	{
@@ -301,6 +307,65 @@ void AFCPlayerController::EndCardAiming()
 	if (UFCHUDViewModel* ActiveVM = GetHUDViewModel())
 	{
 		ActiveVM->SetCardAimState(false, false, false);
+	}
+}
+
+void AFCPlayerController::ResolveCardAimPalette(
+	const UFCCardDataAsset* CardAsset,
+	bool bHasLockedTarget,
+	bool bIsAligned,
+	FLinearColor& OutPrimaryColor,
+	FLinearColor& OutCoreColor) const
+{
+	bool bHasElementColor = false;
+	FLinearColor ElementColor = GroundArrowAlignedColor;
+
+	if (CardAsset)
+	{
+		for (const FGameplayTag& ElemTag : CardAsset->GameplayData.ElementTags)
+		{
+			if (ElemTag.IsValid() && ElemTag != FCGameplayTags::Element_None)
+			{
+				ElementColor = FCClassTraitUtils::GetElementColor(ElemTag, this);
+				bHasElementColor = true;
+				break;
+			}
+		}
+	}
+
+	if (bHasLockedTarget)
+	{
+		OutPrimaryColor = bHasElementColor
+			? FMath::Lerp(GroundArrowLockedColor, ElementColor, 0.22f)
+			: GroundArrowLockedColor;
+		OutPrimaryColor.A = GroundArrowLockedColor.A;
+		OutCoreColor = FMath::Lerp(GroundArrowCoreColor, FLinearColor(1.0f, 0.96f, 0.84f, 1.0f), 0.45f);
+		OutCoreColor.A = 1.0f;
+	}
+	else if (bIsAligned)
+	{
+		if (bHasElementColor)
+		{
+			// Lift element hue with warm gilded amber to harmonize with the dark-fantasy card art
+			OutPrimaryColor = FMath::Lerp(ElementColor, FLinearColor(1.0f, 0.68f, 0.22f, 1.0f), 0.28f);
+			OutPrimaryColor.A = GroundArrowAlignedColor.A;
+			OutCoreColor = FMath::Lerp(GroundArrowCoreColor, ElementColor, 0.15f);
+			OutCoreColor.A = 1.0f;
+		}
+		else
+		{
+			OutPrimaryColor = GroundArrowAlignedColor;
+			OutCoreColor = GroundArrowCoreColor;
+		}
+	}
+	else
+	{
+		OutPrimaryColor = bHasElementColor
+			? FMath::Lerp(GroundArrowDefaultColor, ElementColor, 0.35f)
+			: GroundArrowDefaultColor;
+		OutPrimaryColor.A = GroundArrowDefaultColor.A;
+		OutCoreColor = FMath::Lerp(GroundArrowCoreColor, GroundArrowDefaultColor, 0.25f);
+		OutCoreColor.A = 0.92f;
 	}
 }
 
@@ -383,19 +448,22 @@ bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardA
 		AimData.bTargetOnScreen = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(this, TargetWorldPos, AimData.TargetWidgetPos, true);
 	}
 
-	if (AimData.bIsFirstPerson)
-	{
-		UpdateFirstPersonGroundArrow(
-			PlayerChar,
-			TargetWorldPos,
-			TargetInfo.TargetActor.Get(),
-			AimData.bHasLockedTarget,
-			AimData.bIsAligned);
-	}
-	else
-	{
-		HideFirstPersonGroundArrow();
-	}
+	FLinearColor PrimaryAimColor = GroundArrowDefaultColor;
+	FLinearColor CoreAimColor = GroundArrowCoreColor;
+	ResolveCardAimPalette(CardAsset, AimData.bHasLockedTarget, AimData.bIsAligned, PrimaryAimColor, CoreAimColor);
+	AimData.bUseCustomTint = true;
+	AimData.PrimaryTint = PrimaryAimColor;
+	AimData.CoreTint = CoreAimColor;
+
+	UpdateGroundAimIndicator(
+		PlayerChar,
+		CardAsset,
+		TargetWorldPos,
+		TargetInfo.TargetActor.Get(),
+		AimData.bHasLockedTarget,
+		AimData.bIsAligned,
+		PrimaryAimColor,
+		CoreAimColor);
 
 	if (UFCHUDWidget* ActiveHUD = GetHUDWidget())
 	{
@@ -410,29 +478,111 @@ bool AFCPlayerController::ResolveCardAimAndSyncHUD(const UFCCardDataAsset* CardA
 	return bComputedYaw;
 }
 
-void AFCPlayerController::UpdateFirstPersonGroundArrow(
+void AFCPlayerController::ResolveProjectileAimMetrics(
+	const UFCCardDataAsset* CardAsset,
+	float& OutLaneWidth,
+	float& OutMaxLength,
+	bool& bOutIsPiercing) const
+{
+	OutLaneWidth = FMath::Max(24.0f, GroundAimWidth);
+	OutMaxLength = FMath::Max(GroundAimStartOffset + GroundAimMinVisibleLength + 20.0f, GroundAimMaxLength);
+	bOutIsPiercing = false;
+
+	if (!CardAsset)
+	{
+		return;
+	}
+
+	const UFCProjectileDataAsset* ProjData = CardAsset->GameplayData.ProjectileDataAsset.Get();
+	if (!ProjData && !CardAsset->GameplayData.ProjectileDataAsset.IsNull())
+	{
+		ProjData = CardAsset->GameplayData.ProjectileDataAsset.LoadSynchronous();
+	}
+
+	if (!ProjData)
+	{
+		for (const TInstancedStruct<FFCCardEffectBase>& EffectStruct : CardAsset->GameplayData.PlayEffects)
+		{
+			if (const FFCCardEffect_SpawnProjectile* SpawnEffect = EffectStruct.GetPtr<FFCCardEffect_SpawnProjectile>())
+			{
+				ProjData = SpawnEffect->ProjectileDataAsset.Get();
+				if (!ProjData && !SpawnEffect->ProjectileDataAsset.IsNull())
+				{
+					ProjData = SpawnEffect->ProjectileDataAsset.LoadSynchronous();
+				}
+				if (ProjData)
+				{
+					break;
+				}
+			}
+		}
+	}
+
+	if (!ProjData)
+	{
+		return;
+	}
+
+	bOutIsPiercing = ProjData->bPiercing;
+
+	if (ProjData->AimIndicatorWidth > 0.0f)
+	{
+		OutLaneWidth = FMath::Max(24.0f, ProjData->AimIndicatorWidth);
+	}
+	else if (ProjData->ProjectileClass)
+	{
+		if (const AFCProjectileBase* ProjCDO = ProjData->ProjectileClass->GetDefaultObject<AFCProjectileBase>())
+		{
+			if (const USphereComponent* ColComp = ProjCDO->GetCollisionComponent())
+			{
+				const float ScaledRadius = ColComp->GetScaledSphereRadius();
+				if (ScaledRadius > 0.0f)
+				{
+					OutLaneWidth = FMath::Max(24.0f, ScaledRadius * 2.0f);
+				}
+			}
+		}
+	}
+
+	if (ProjData->AimIndicatorMaxLength > 0.0f)
+	{
+		OutMaxLength = FMath::Max(GroundAimStartOffset + GroundAimMinVisibleLength + 20.0f, ProjData->AimIndicatorMaxLength);
+	}
+	else if (ProjData->LaunchSpeed > 0.0f && ProjData->LifeSpan > 0.0f)
+	{
+		const float FlightRange = ProjData->LaunchSpeed * ProjData->LifeSpan;
+		OutMaxLength = FMath::Max(
+			GroundAimStartOffset + GroundAimMinVisibleLength + 20.0f,
+			FMath::Min(GroundAimMaxLength, FlightRange));
+	}
+}
+
+void AFCPlayerController::UpdateGroundAimIndicator(
 	const AFCPlayerCharacter* PlayerChar,
+	const UFCCardDataAsset* CardAsset,
 	const FVector& TargetWorldPos,
 	const AActor* LockedTargetActor,
 	bool bHasLockedTarget,
-	bool bIsAligned)
+	bool bIsAligned,
+	const FLinearColor& PrimaryColor,
+	const FLinearColor& CoreColor)
 {
 	if (!IsLocalPlayerController() || !PlayerChar)
 	{
-		HideFirstPersonGroundArrow();
+		HideGroundAimIndicator();
 		return;
 	}
 
 	const FVector Forward2D = PlayerChar->GetActorForwardVector().GetSafeNormal2D();
 	if (Forward2D.IsNearlyZero())
 	{
-		HideFirstPersonGroundArrow();
+		HideGroundAimIndicator();
 		return;
 	}
 
 	const FVector PlayerLoc = PlayerChar->GetActorLocation();
 
-	// Point arrow toward target/cursor direction inside the forward +/- 60 deg cone (matches FCGA_SpawnProjectile)
+	// Point straight lane toward target/cursor direction inside the forward +/- 60 deg cone (matches FCGA_SpawnProjectile)
 	FVector AimDir2D = Forward2D;
 	if (!TargetWorldPos.IsZero())
 	{
@@ -449,8 +599,12 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 		HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
 	}
 
+	float LaneWidth = GroundAimWidth;
+	float MaxLength = GroundAimMaxLength;
+	bool bIsPiercing = false;
+	ResolveProjectileAimMetrics(CardAsset, LaneWidth, MaxLength, bIsPiercing);
+
 	const float StartGroundZ = PlayerLoc.Z - HalfHeight + GroundAimZOffset;
-	const float MaxLength = FMath::Max(GroundAimStartOffset + GroundAimMinVisibleLength + 20.0f, GroundAimMaxLength);
 	float EffectiveLength = MaxLength;
 
 	const UWorld* World = GetWorld();
@@ -458,6 +612,10 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 	{
 		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CardAimGroundWallClip), false);
 		TraceParams.AddIgnoredActor(PlayerChar);
+		if (bIsPiercing && LockedTargetActor)
+		{
+			TraceParams.AddIgnoredActor(LockedTargetActor);
+		}
 
 		// Trace 1: Clip against walls or obstacles along AimDir2D at waist height
 		const FVector WallTraceStart(PlayerLoc.X, PlayerLoc.Y, PlayerLoc.Z);
@@ -470,7 +628,7 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 		}
 	}
 
-	if (LockedTargetActor && !TargetWorldPos.IsZero())
+	if (!bIsPiercing && LockedTargetActor && !TargetWorldPos.IsZero())
 	{
 		const float TargetDist2D = FVector::Dist2D(PlayerLoc, TargetWorldPos);
 		EffectiveLength = FMath::Min(EffectiveLength, TargetDist2D - GroundAimWallMargin);
@@ -480,11 +638,11 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 	const float StripLength = EffectiveLength - GroundAimStartOffset;
 	if (StripLength < GroundAimMinVisibleLength)
 	{
-		HideFirstPersonGroundArrow();
+		HideGroundAimIndicator();
 		return;
 	}
 
-	// Trace 2: Sample walkable floor height slightly ahead of the end point so wall tops never lift the arrow
+	// Trace 2: Sample walkable floor height slightly ahead of the end point so wall tops never lift the indicator
 	float EndGroundZ = StartGroundZ;
 	if (World)
 	{
@@ -508,7 +666,7 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 		}
 	}
 
-	// Lazily create client-only 3D ground arrow mesh component (never replicated, Depth-Tested)
+	// Lazily create client-only 3D ground skillshot mesh component (never replicated, Depth-Tested)
 	if (!GroundArrowMeshComponent)
 	{
 		UStaticMesh* MeshToUse = GroundArrowMesh.Get();
@@ -560,18 +718,21 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 		-35.0f,
 		35.0f);
 	const FRotator StripRotation(SlopePitch, AimDir2D.Rotation().Yaw, 0.0f);
-	const FVector StripScale(StripLength / 100.0f, GroundAimWidth / 100.0f, 1.0f);
+
+	// Plane width adds 1.8x padding around the exact projectile lane width so arrowhead wings & ink outline never clip
+	const float PlaneWidth = LaneWidth * 1.8f;
+	const FVector StripScale(StripLength / 100.0f, PlaneWidth / 100.0f, 1.0f);
 
 	GroundArrowMeshComponent->SetWorldLocationAndRotation(StripCenter, StripRotation);
 	GroundArrowMeshComponent->SetWorldScale3D(StripScale);
 
 	if (GroundArrowMID)
 	{
-		const FLinearColor ActiveColor = bHasLockedTarget
-			? GroundArrowLockedColor
-			: (bIsAligned ? GroundArrowAlignedColor : GroundArrowDefaultColor);
-		GroundArrowMID->SetVectorParameterValue(TEXT("Color"), ActiveColor);
+		GroundArrowMID->SetVectorParameterValue(TEXT("Color"), PrimaryColor);
+		GroundArrowMID->SetVectorParameterValue(TEXT("CoreColor"), CoreColor);
 		GroundArrowMID->SetScalarParameterValue(TEXT("LengthMeters"), StripLength / 100.0f);
+		GroundArrowMID->SetScalarParameterValue(TEXT("WidthMeters"), LaneWidth / 100.0f);
+		GroundArrowMID->SetScalarParameterValue(TEXT("LockedAmount"), bHasLockedTarget ? 1.0f : (bIsAligned ? 0.35f : 0.0f));
 	}
 
 	if (!GroundArrowMeshComponent->IsVisible())
@@ -580,7 +741,7 @@ void AFCPlayerController::UpdateFirstPersonGroundArrow(
 	}
 }
 
-void AFCPlayerController::HideFirstPersonGroundArrow()
+void AFCPlayerController::HideGroundAimIndicator()
 {
 	if (GroundArrowMeshComponent && GroundArrowMeshComponent->IsVisible())
 	{
@@ -588,7 +749,7 @@ void AFCPlayerController::HideFirstPersonGroundArrow()
 	}
 }
 
-void AFCPlayerController::DestroyFirstPersonGroundArrow()
+void AFCPlayerController::DestroyGroundAimIndicator()
 {
 	if (GroundArrowMeshComponent)
 	{

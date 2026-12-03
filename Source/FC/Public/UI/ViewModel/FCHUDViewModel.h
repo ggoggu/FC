@@ -48,6 +48,15 @@ struct FC_API FFCCardAimDisplayData
 	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
 	FVector2D TargetWidgetPos = FVector2D::ZeroVector;
 
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	bool bUseCustomTint = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	FLinearColor PrimaryTint = FLinearColor(1.0f, 0.52f, 0.16f, 0.92f);
+
+	UPROPERTY(BlueprintReadOnly, Category = "FC|HUD|Aim")
+	FLinearColor CoreTint = FLinearColor(1.0f, 0.93f, 0.66f, 0.98f);
+
 	/** Resets all fields for reuse without allocating a new struct */
 	void ResetForFrame()
 	{
@@ -61,6 +70,9 @@ struct FC_API FFCCardAimDisplayData
 		AimOriginWidgetPos = FVector2D::ZeroVector;
 		ForwardEndWidgetPos = FVector2D::ZeroVector;
 		TargetWidgetPos = FVector2D::ZeroVector;
+		bUseCustomTint = false;
+		PrimaryTint = FLinearColor(1.0f, 0.52f, 0.16f, 0.92f);
+		CoreTint = FLinearColor(1.0f, 0.93f, 0.66f, 0.98f);
 	}
 };
 

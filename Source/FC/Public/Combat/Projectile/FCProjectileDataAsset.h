@@ -114,5 +114,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Impact")
 	TSoftObjectPtr<USoundBase> ImpactSound;
 
+	/** Optional world-space width (cm) for the ground aim indicator. When 0, automatically uses ProjectileClass collision diameter. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|AimIndicator", meta = (ClampMin = "0.0"))
+	float AimIndicatorWidth = 0.0f;
+
+	/** Optional max length (cm) for the ground aim indicator. When 0, uses controller default capped by projectile flight range. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|AimIndicator", meta = (ClampMin = "0.0"))
+	float AimIndicatorMaxLength = 0.0f;
+
 	virtual FPrimaryAssetId GetPrimaryAssetId() const override;
 };

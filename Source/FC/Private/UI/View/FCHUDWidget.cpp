@@ -241,19 +241,34 @@ int32 UFCHUDWidget::NativePaint(
 		return BaseLayerId;
 	}
 
-	const int32 AimLayerId = BaseLayerId + 1;
-	const FLinearColor ActiveColor = CardAimDisplayData.bHasLockedTarget
-		? AimLockedColor
-		: (CardAimDisplayData.bIsAligned ? AimAlignedColor : AimLineColor);
+	const int32 ShadowLayerId = BaseLayerId + 1;
+	const int32 StrokeLayerId = BaseLayerId + 2;
 
-	auto DrawSegment = [&](const FVector2D& A, const FVector2D& B, const FLinearColor& Color, float Thickness)
+	const FLinearColor PrimaryColor = CardAimDisplayData.bUseCustomTint
+		? CardAimDisplayData.PrimaryTint
+		: (CardAimDisplayData.bHasLockedTarget
+			? AimLockedColor
+			: (CardAimDisplayData.bIsAligned ? AimAlignedColor : AimLineColor));
+
+	const FLinearColor CoreColor = CardAimDisplayData.bUseCustomTint
+		? CardAimDisplayData.CoreTint
+		: AimCoreColor;
+
+	const float CoreBlend = CardAimDisplayData.bHasLockedTarget ? 0.22f : 0.42f;
+	FLinearColor StrokeColor = FMath::Lerp(PrimaryColor, CoreColor, CoreBlend);
+	StrokeColor.A = FMath::Clamp(PrimaryColor.A, 0.78f, 0.96f);
+
+	const FLinearColor SoftShadowColor(
+		AimShadowColor.R,
+		AimShadowColor.G,
+		AimShadowColor.B,
+		AimShadowColor.A * StrokeColor.A * 0.65f);
+
+	auto DrawPoly = [&](int32 TargetLayer, const TArray<FVector2D>& Pts, const FLinearColor& Color, float Thickness)
 	{
-		TArray<FVector2D> Pts;
-		Pts.Add(A);
-		Pts.Add(B);
 		FSlateDrawElement::MakeLines(
 			OutDrawElements,
-			AimLayerId,
+			TargetLayer,
 			AllottedGeometry.ToPaintGeometry(),
 			Pts,
 			ESlateDrawEffect::None,
@@ -262,91 +277,40 @@ int32 UFCHUDWidget::NativePaint(
 			Thickness);
 	};
 
-	// 1. Third-person trajectory dashed line + directional arrowhead along character's actual facing
-	if (!CardAimDisplayData.bIsFirstPerson && CardAimDisplayData.bOriginOnScreen && CardAimDisplayData.bForwardEndOnScreen)
-	{
-		const FVector2D Start = CardAimDisplayData.AimOriginWidgetPos;
-		const FVector2D End = CardAimDisplayData.ForwardEndWidgetPos;
-		const FVector2D Delta = End - Start;
-		const float TotalLen = Delta.Size();
-
-		if (TotalLen > 6.0f)
-		{
-			const FVector2D Dir = Delta / TotalLen;
-			const float Step = FMath::Max(6.0f, AimDashLength + AimDashGap);
-			for (float Dist = 0.0f; Dist < TotalLen; Dist += Step)
-			{
-				const float SegEnd = FMath::Min(Dist + AimDashLength, TotalLen);
-				DrawSegment(Start + Dir * Dist, Start + Dir * SegEnd, ActiveColor, AimLineThickness);
-			}
-
-			// Directional chevron arrowhead at trajectory end
-			const FVector2D Perp(-Dir.Y, Dir.X);
-			const float ArrowLen = 12.0f;
-			const float ArrowHalfWidth = 6.5f;
-			const FVector2D ArrowBase = End - Dir * ArrowLen;
-			DrawSegment(ArrowBase + Perp * ArrowHalfWidth, End, ActiveColor, AimLineThickness);
-			DrawSegment(ArrowBase - Perp * ArrowHalfWidth, End, ActiveColor, AimLineThickness);
-		}
-	}
-
-	// 2. Target / cursor reticle (skipped if a custom AimReticleWidget is bound in WBP_HUD)
+	// Target lock-on ring and first-person center dot (3D straight ground lane is rendered in world space by AFCPlayerController)
 	if (!AimReticleWidget && CardAimDisplayData.bTargetOnScreen)
 	{
 		const FVector2D Center = CardAimDisplayData.TargetWidgetPos;
 		if (CardAimDisplayData.bHasLockedTarget)
 		{
-			// Four corner lock-on brackets
-			const float Half = AimLockBracketSize;
-			const float Arm = AimLockBracketSize * 0.42f;
-			const float Thickness = AimLineThickness + 0.5f;
-
-			// Top-Left
-			DrawSegment(Center + FVector2D(-Half, -Half + Arm), Center + FVector2D(-Half, -Half), ActiveColor, Thickness);
-			DrawSegment(Center + FVector2D(-Half, -Half), Center + FVector2D(-Half + Arm, -Half), ActiveColor, Thickness);
-			// Top-Right
-			DrawSegment(Center + FVector2D(Half - Arm, -Half), Center + FVector2D(Half, -Half), ActiveColor, Thickness);
-			DrawSegment(Center + FVector2D(Half, -Half), Center + FVector2D(Half, -Half + Arm), ActiveColor, Thickness);
-			// Bottom-Left
-			DrawSegment(Center + FVector2D(-Half, Half - Arm), Center + FVector2D(-Half, Half), ActiveColor, Thickness);
-			DrawSegment(Center + FVector2D(-Half, Half), Center + FVector2D(-Half + Arm, Half), ActiveColor, Thickness);
-			// Bottom-Right
-			DrawSegment(Center + FVector2D(Half - Arm, Half), Center + FVector2D(Half, Half), ActiveColor, Thickness);
-			DrawSegment(Center + FVector2D(Half, Half), Center + FVector2D(Half, Half - Arm), ActiveColor, Thickness);
-
-			// Center cross dot
-			DrawSegment(Center + FVector2D(-4.0f, 0.0f), Center + FVector2D(4.0f, 0.0f), ActiveColor, AimLineThickness);
-			DrawSegment(Center + FVector2D(0.0f, -4.0f), Center + FVector2D(0.0f, 4.0f), ActiveColor, AimLineThickness);
-		}
-		else
-		{
-			// Free-aim crosshair ring + 4 ticks
-			constexpr int32 RingSegments = 16;
+			const float RingRadius = FMath::Clamp(AimReticleRadius * 0.75f, 9.0f, 15.0f);
+			constexpr int32 RingSegments = 28;
 			TArray<FVector2D> RingPts;
 			RingPts.Reserve(RingSegments + 1);
 			for (int32 i = 0; i <= RingSegments; ++i)
 			{
 				const float Angle = (static_cast<float>(i) / static_cast<float>(RingSegments)) * 2.0f * PI;
-				RingPts.Add(Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * AimReticleRadius);
+				RingPts.Add(Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * RingRadius);
 			}
-			FSlateDrawElement::MakeLines(
-				OutDrawElements,
-				AimLayerId,
-				AllottedGeometry.ToPaintGeometry(),
-				RingPts,
-				ESlateDrawEffect::None,
-				ActiveColor,
-				true,
-				AimLineThickness);
-
-			const float TickInner = AimReticleRadius * 0.65f;
-			const float TickOuter = AimReticleRadius * 1.35f;
-			DrawSegment(Center + FVector2D(-TickOuter, 0.0f), Center + FVector2D(-TickInner, 0.0f), ActiveColor, AimLineThickness);
-			DrawSegment(Center + FVector2D(TickInner, 0.0f), Center + FVector2D(TickOuter, 0.0f), ActiveColor, AimLineThickness);
-			DrawSegment(Center + FVector2D(0.0f, -TickOuter), Center + FVector2D(0.0f, -TickInner), ActiveColor, AimLineThickness);
-			DrawSegment(Center + FVector2D(0.0f, TickInner), Center + FVector2D(0.0f, TickOuter), ActiveColor, AimLineThickness);
+			const float RingThickness = FMath::Clamp(AimLineThickness * 0.72f, 1.4f, 2.4f);
+			DrawPoly(ShadowLayerId, RingPts, SoftShadowColor, RingThickness + 2.0f);
+			DrawPoly(StrokeLayerId, RingPts, StrokeColor, RingThickness);
+		}
+		else if (CardAimDisplayData.bIsFirstPerson)
+		{
+			constexpr float DotRadius = 3.5f;
+			constexpr int32 DotSegments = 16;
+			TArray<FVector2D> DotPts;
+			DotPts.Reserve(DotSegments + 1);
+			for (int32 i = 0; i <= DotSegments; ++i)
+			{
+				const float Angle = (static_cast<float>(i) / static_cast<float>(DotSegments)) * 2.0f * PI;
+				DotPts.Add(Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * DotRadius);
+			}
+			DrawPoly(ShadowLayerId, DotPts, SoftShadowColor, 3.2f);
+			DrawPoly(StrokeLayerId, DotPts, StrokeColor, 1.6f);
 		}
 	}
 
-	return AimLayerId;
+	return StrokeLayerId;
 }
