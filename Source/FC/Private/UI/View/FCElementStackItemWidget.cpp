@@ -26,9 +26,24 @@ void UFCElementStackItemWidget::SetElement(FGameplayTag InElementTag, int32 InSl
 	CurrentElementTag = InElementTag;
 	CurrentSlotIndex = InSlotIndex;
 
-	if (Border_Background)
+	const FLinearColor ElementColor = GetColorForElement(InElementTag, this);
+	const bool bHasMedallionFrame = (Img_RingBorder != nullptr) || (Img_ElementGlow != nullptr);
+
+	if (Img_RingBorder)
 	{
-		Border_Background->SetBrushColor(GetColorForElement(InElementTag, this));
+		Img_RingBorder->SetColorAndOpacity(ElementColor);
+	}
+
+	if (Img_ElementGlow)
+	{
+		FLinearColor GlowColor = ElementColor;
+		GlowColor.A *= ElementGlowAlpha;
+		Img_ElementGlow->SetColorAndOpacity(GlowColor);
+	}
+
+	if (Border_Background && !bHasMedallionFrame)
+	{
+		Border_Background->SetBrushColor(ElementColor);
 	}
 
 	UTexture2D* IconTex = nullptr;
@@ -73,9 +88,22 @@ void UFCElementStackItemWidget::ClearElement()
 	CurrentElementTag = FGameplayTag::EmptyTag;
 	CurrentSlotIndex = 0;
 
-	if (Border_Background)
+	const FLinearColor NeutralColor = GetColorForElement(FCGameplayTags::Element_None, this);
+	const bool bHasMedallionFrame = (Img_RingBorder != nullptr) || (Img_ElementGlow != nullptr);
+
+	if (Img_RingBorder)
 	{
-		Border_Background->SetBrushColor(GetColorForElement(FCGameplayTags::Element_None, this));
+		Img_RingBorder->SetColorAndOpacity(NeutralColor);
+	}
+
+	if (Img_ElementGlow)
+	{
+		Img_ElementGlow->SetColorAndOpacity(FLinearColor(NeutralColor.R, NeutralColor.G, NeutralColor.B, 0.0f));
+	}
+
+	if (Border_Background && !bHasMedallionFrame)
+	{
+		Border_Background->SetBrushColor(NeutralColor);
 	}
 
 	if (Text_ElementInitial)

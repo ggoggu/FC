@@ -11,7 +11,9 @@ UFCStatusToggleItemWidget::UFCStatusToggleItemWidget(const FObjectInitializer& O
 	, ItemViewModel(nullptr)
 	, IconImage(nullptr)
 	, BorderImage(nullptr)
+	, GlowImage(nullptr)
 	, DurationBar(nullptr)
+	, StackBadgeContainer(nullptr)
 	, StackText(nullptr)
 {
 }
@@ -114,10 +116,17 @@ void UFCStatusToggleItemWidget::UpdateVisuals()
 		}
 	}
 
-	// 2. Outer Border / Glow Tint Color
+	// 2. Outer Border Ring & Soft Radial Glow Tint Color
 	if (BorderImage)
 	{
 		BorderImage->SetColorAndOpacity(ItemViewModel->BorderColor);
+	}
+
+	if (GlowImage)
+	{
+		FLinearColor GlowColor = ItemViewModel->BorderColor;
+		GlowColor.A *= GlowTintAlpha;
+		GlowImage->SetColorAndOpacity(GlowColor);
 	}
 
 	// 3. Cooldown / Duration Progress
@@ -126,6 +135,7 @@ void UFCStatusToggleItemWidget::UpdateVisuals()
 		if (ItemViewModel->HasDuration())
 		{
 			DurationBar->SetPercent(ItemViewModel->GetDurationPercent());
+			DurationBar->SetFillColorAndOpacity(ItemViewModel->BorderColor);
 			DurationBar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		}
 		else
@@ -134,10 +144,22 @@ void UFCStatusToggleItemWidget::UpdateVisuals()
 		}
 	}
 
-	// 4. Stack Count
+	// 4. Stack Count Badge
+	static const FName MagicShieldStatusId(TEXT("Status_MagicShield"));
+	const bool bSuppressSingleShieldBadge =
+		bHideSingleStackForShield &&
+		ItemViewModel->StatusId == MagicShieldStatusId &&
+		ItemViewModel->StackCount <= 1;
+	const bool bShowStackBadge = ItemViewModel->HasStackCount() && !bSuppressSingleShieldBadge;
+
+	if (StackBadgeContainer)
+	{
+		StackBadgeContainer->SetVisibility(bShowStackBadge ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
 	if (StackText)
 	{
-		if (ItemViewModel->HasStackCount())
+		if (bShowStackBadge)
 		{
 			StackText->SetText(ItemViewModel->GetStackDisplayText());
 			StackText->SetVisibility(ESlateVisibility::SelfHitTestInvisible);

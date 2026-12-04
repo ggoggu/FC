@@ -50,6 +50,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Status|Config")
 	TSubclassOf<UFCStatusToggleItemWidget> ItemWidgetClass;
 
+	/** Spacing padding applied to each item slot inside HorizontalBox StatusPanel */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Status|Layout")
+	FMargin ItemSlotPadding = FMargin(0.0f, 0.0f, 10.0f, 0.0f);
+
 	/** Blueprint hook triggered whenever a new ViewModel is bound */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Status|Events")
 	void OnContainerViewModelAssigned(UFCStatusToggleContainerViewModel* NewViewModel);

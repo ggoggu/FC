@@ -55,6 +55,19 @@ bool UFCStatusToggleItemViewModel::HasDuration() const
 
 FText UFCStatusToggleItemViewModel::GetStackDisplayText() const
 {
+	static const FName AttackBuffId(TEXT("Status_AttackBuff"));
+	static const FName AttackReductionId(TEXT("Status_AttackReduction"));
+
+	if (StatusId == AttackBuffId)
+	{
+		return FText::FromString(FString::Printf(TEXT("+%d"), StackCount));
+	}
+
+	if (StatusId == AttackReductionId)
+	{
+		return FText::FromString(FString::Printf(TEXT("-%d"), StackCount));
+	}
+
 	return FText::AsNumber(StackCount);
 }
 

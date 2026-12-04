@@ -54,11 +54,27 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Status|View")
 	TObjectPtr<UImage> BorderImage;
 
+	/** Optional soft radial ambient glow image tinted by status BorderColor */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Status|View")
+	TObjectPtr<UImage> GlowImage;
+
 	/** Optional cooldown progress bar or duration gauge */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Status|View")
 	TObjectPtr<UProgressBar> DurationBar;
 
+	/** Optional container wrapping the bottom-right stack badge pill and StackText */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Status|View")
+	TObjectPtr<UWidget> StackBadgeContainer;
+
 	/** Optional stack count text */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Status|View")
 	TObjectPtr<UTextBlock> StackText;
+
+	/** Alpha multiplier applied to BorderColor when tinting GlowImage */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Status|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GlowTintAlpha = 0.28f;
+
+	/** If true, hides the numeric badge for single-charge Magic Shield (StackCount == 1) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Status|Style")
+	bool bHideSingleStackForShield = true;
 };

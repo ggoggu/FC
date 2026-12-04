@@ -70,11 +70,23 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "FC|Element|View")
 	TObjectPtr<UImage> Img_ElementIcon;
 
-	/** Optional colored background or ring border */
+	/** Optional circular double-ring border image tinted by element color */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "FC|Element|View")
+	TObjectPtr<UImage> Img_RingBorder;
+
+	/** Optional soft radial ambient glow image tinted by element color */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "FC|Element|View")
+	TObjectPtr<UImage> Img_ElementGlow;
+
+	/** Optional legacy colored background border (only tinted if Img_RingBorder and Img_ElementGlow are absent) */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "FC|Element|View")
 	TObjectPtr<UBorder> Border_Background;
 
 	/** Optional short text initial (e.g. F, E, W) displayed when icon is absent */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "FC|Element|View")
 	TObjectPtr<UTextBlock> Text_ElementInitial;
+
+	/** Alpha multiplier applied to element color when tinting Img_ElementGlow */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "FC|Element|Style", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ElementGlowAlpha = 0.28f;
 };

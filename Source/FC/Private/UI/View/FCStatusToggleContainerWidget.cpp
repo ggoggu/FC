@@ -2,6 +2,7 @@
 #include "UI/View/FCStatusToggleItemWidget.h"
 #include "UI/ViewModel/FCStatusToggleContainerViewModel.h"
 #include "UI/ViewModel/FCStatusToggleItemViewModel.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/PanelWidget.h"
 #include "View/MVVMView.h"
 
@@ -129,7 +130,14 @@ void UFCStatusToggleContainerWidget::RefreshWidgets()
 			if (ItemWidget)
 			{
 				WidgetPool.Add(ItemWidget);
-				StatusPanel->AddChild(ItemWidget);
+				if (UPanelSlot* AddedSlot = StatusPanel->AddChild(ItemWidget))
+				{
+					if (UHorizontalBoxSlot* HSlot = Cast<UHorizontalBoxSlot>(AddedSlot))
+					{
+						HSlot->SetPadding(ItemSlotPadding);
+						HSlot->SetVerticalAlignment(VAlign_Center);
+					}
+				}
 			}
 		}
 
@@ -137,7 +145,14 @@ void UFCStatusToggleContainerWidget::RefreshWidgets()
 		{
 			if (ItemWidget->GetParent() != StatusPanel)
 			{
-				StatusPanel->AddChild(ItemWidget);
+				if (UPanelSlot* AddedSlot = StatusPanel->AddChild(ItemWidget))
+				{
+					if (UHorizontalBoxSlot* HSlot = Cast<UHorizontalBoxSlot>(AddedSlot))
+					{
+						HSlot->SetPadding(ItemSlotPadding);
+						HSlot->SetVerticalAlignment(VAlign_Center);
+					}
+				}
 			}
 
 			ItemWidget->SetItemViewModel(ItemVM);

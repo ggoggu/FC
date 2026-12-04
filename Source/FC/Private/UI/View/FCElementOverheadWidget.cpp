@@ -3,6 +3,7 @@
 #include "UI/ViewModel/FCElementOverheadViewModel.h"
 #include "Combat/Element/FCElementComponent.h"
 #include "Combat/FCCombatUtils.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/PanelWidget.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
@@ -130,7 +131,14 @@ void UFCElementOverheadWidget::EnsureWidgetPoolCapacity(int32 RequiredSlots)
 		{
 			ItemWidget->ClearElement();
 			ItemWidget->SetVisibility(ESlateVisibility::Collapsed);
-			StackListContainer->AddChild(ItemWidget);
+			if (UPanelSlot* AddedSlot = StackListContainer->AddChild(ItemWidget))
+			{
+				if (UHorizontalBoxSlot* HSlot = Cast<UHorizontalBoxSlot>(AddedSlot))
+				{
+					HSlot->SetPadding(StackItemPadding);
+					HSlot->SetVerticalAlignment(VAlign_Center);
+				}
+			}
 			PooledStackWidgets.Add(ItemWidget);
 		}
 	}

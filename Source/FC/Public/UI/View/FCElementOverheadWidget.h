@@ -99,4 +99,8 @@ protected:
 	/** If true, widget collapses when stack count is 0 and becomes visible when stacks > 0 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Element|Config")
 	bool bAutoHideWhenEmpty = true;
+
+	/** Spacing padding applied to each element medallion inside HorizontalBox StackListContainer */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "FC|Element|Layout")
+	FMargin StackItemPadding = FMargin(3.0f, 0.0f, 3.0f, 0.0f);
 };
