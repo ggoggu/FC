@@ -163,6 +163,15 @@ void AFCProjectileBase::InitializeFromDataAsset(const UFCProjectileDataAsset* In
 
 	SetLifeSpan(InDataAsset->LifeSpan);
 
+	if (GetNetMode() != NM_DedicatedServer && FlightVFXComponent)
+	{
+		if (UNiagaraSystem* LoadedFlightVFX = InDataAsset->FlightVFX.LoadSynchronous())
+		{
+			FlightVFXComponent->SetAsset(LoadedFlightVFX);
+			FlightVFXComponent->Activate(true);
+		}
+	}
+
 	if (UNiagaraSystem* LoadedImpactVFX = InDataAsset->ImpactVFX.LoadSynchronous())
 	{
 		ImpactVFX = LoadedImpactVFX;

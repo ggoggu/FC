@@ -99,12 +99,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	FVector MuzzleOffset = FVector(100.0f, 0.0f, 40.0f);
 
-	// --- Presentation (Muzzle & Optional Impact Overrides) ---
+	// --- Presentation (Muzzle, Flight & Optional Impact Overrides) ---
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Muzzle")
 	TSoftObjectPtr<UNiagaraSystem> CastVFX;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Muzzle")
 	TSoftObjectPtr<USoundBase> CastSound;
+
+	/** Optional override for attached flight particle effect (if null, uses BP template defaults) */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Flight")
+	TSoftObjectPtr<UNiagaraSystem> FlightVFX;
 
 	/** Optional override for impact particle effect (if null, uses BP template defaults) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Impact")
