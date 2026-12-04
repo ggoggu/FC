@@ -247,6 +247,10 @@ private:
 	void HideGroundAimIndicator();
 	void DestroyGroundAimIndicator();
 
+	/** Client-only transient non-hidden host actor for the 3D ground skillshot mesh (AController defaults to bHidden = true) */
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> GroundArrowActor;
+
 	/** Client-only 3D ground arrow mesh component (Depth-Tested against walls/obstacles, never replicated) */
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> GroundArrowMeshComponent;

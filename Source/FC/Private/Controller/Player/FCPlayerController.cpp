@@ -666,9 +666,16 @@ void AFCPlayerController::UpdateGroundAimIndicator(
 		}
 	}
 
-	// Lazily create client-only 3D ground skillshot mesh component (never replicated, Depth-Tested)
+	// Lazily create client-only 3D ground skillshot mesh on a non-hidden transient host actor
+	// (APlayerController inherits bHidden = true from AController, which suppresses rendering of components owned directly by it)
 	if (!GroundArrowMeshComponent)
 	{
+		UWorld* MutableWorld = GetWorld();
+		if (!MutableWorld)
+		{
+			return;
+		}
+
 		UStaticMesh* MeshToUse = GroundArrowMesh.Get();
 		if (!MeshToUse)
 		{
@@ -686,7 +693,22 @@ void AFCPlayerController::UpdateGroundAimIndicator(
 			return;
 		}
 
-		GroundArrowMeshComponent = NewObject<UStaticMeshComponent>(this, TEXT("CardAimGroundArrowMesh"));
+		if (!GroundArrowActor)
+		{
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.ObjectFlags |= RF_Transient;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			GroundArrowActor = MutableWorld->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, SpawnParams);
+			if (!GroundArrowActor)
+			{
+				return;
+			}
+			GroundArrowActor->SetReplicates(false);
+			GroundArrowActor->SetActorHiddenInGame(false);
+			GroundArrowActor->SetCanBeDamaged(false);
+		}
+
+		GroundArrowMeshComponent = NewObject<UStaticMeshComponent>(GroundArrowActor, TEXT("CardAimGroundArrowMesh"));
 		if (!GroundArrowMeshComponent)
 		{
 			return;
@@ -701,6 +723,7 @@ void AFCPlayerController::UpdateGroundAimIndicator(
 		GroundArrowMeshComponent->SetUsingAbsoluteLocation(true);
 		GroundArrowMeshComponent->SetUsingAbsoluteRotation(true);
 		GroundArrowMeshComponent->SetUsingAbsoluteScale(true);
+		GroundArrowActor->SetRootComponent(GroundArrowMeshComponent);
 		GroundArrowMeshComponent->RegisterComponent();
 
 		GroundArrowMID = GroundArrowMeshComponent->CreateAndSetMaterialInstanceDynamicFromMaterial(0, MatToUse);
@@ -755,6 +778,11 @@ void AFCPlayerController::DestroyGroundAimIndicator()
 	{
 		GroundArrowMeshComponent->DestroyComponent();
 		GroundArrowMeshComponent = nullptr;
+	}
+	if (GroundArrowActor)
+	{
+		GroundArrowActor->Destroy();
+		GroundArrowActor = nullptr;
 	}
 	GroundArrowMID = nullptr;
 }
